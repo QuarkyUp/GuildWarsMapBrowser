@@ -36,6 +36,9 @@
   <PropertyGroup Label="Vcpkg">
     <VcpkgEnabled>false</VcpkgEnabled>
   </PropertyGroup>
+  <PropertyGroup>
+    <IntDir>obj\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
       <AdditionalIncludeDirectories>$(ProjectDir)Toolbox;$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -62,16 +65,12 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="Toolbox\Utils\Replay\ReplayFile.h" />
-    <ClInclude Include="Toolbox\Utils\Replay\ReplayMessages.h" />
-    <ClInclude Include="Toolbox\Utils\Replay\ReplayState.h" />
-    <ClInclude Include="Tracks.h" />
+    <ClCompile Include="TracksCheck.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="Toolbox\Utils\Replay\ReplayFile.cpp" />
-    <ClCompile Include="Toolbox\Utils\Replay\ReplayState.cpp" />
-    <ClCompile Include="Tracks.cpp" />
-    <ClCompile Include="TracksCheck.cpp" />
+    <ProjectReference Include="ReplayTracks.vcxproj">
+      <Project>{40AEFBD8-DCDB-4054-85B1-90322942B63A}</Project>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

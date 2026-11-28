@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "InputManager.h"
+#include "ReplayViewer/Viewer.h"
 
 InputManager::InputManager(HWND hWnd)
 	: m_mouse_pos{0, 0}
@@ -130,7 +131,7 @@ void InputManager::TrackMouseLeave(HWND hWnd)
     TrackMouseEvent(&tme);
 }
 
-bool InputManager::IsKeyDown(UINT key) const { return (GetAsyncKeyState(key) & 0x8000); }
+bool InputManager::IsKeyDown(UINT key) const { return ReplayViewer::KeysAct() && (GetAsyncKeyState(key) & 0x8000); }
 
 POINT InputManager::GetClientCoords(HWND hWnd)
 {

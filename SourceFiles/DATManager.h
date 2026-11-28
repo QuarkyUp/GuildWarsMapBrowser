@@ -16,7 +16,7 @@ enum InitializationState
 class DATManager
 {
 public:
-    bool Init(std::wstring dat_filepath)
+    bool Init(std::wstring dat_filepath, bool read_all_files_for_their_types = true)
     {
         m_initialization_state = InitializationState::Started;
 
@@ -26,6 +26,12 @@ public:
         {
             m_initialization_state = InitializationState::NotStarted;
             return false;
+        }
+
+        if (!read_all_files_for_their_types)
+        {
+            m_initialization_state = InitializationState::Completed;
+            return true;
         }
 
         auto read_all_thread = std::thread(&DATManager::read_all_files, this);

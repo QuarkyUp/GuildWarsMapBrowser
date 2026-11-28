@@ -10,6 +10,7 @@
 #include "draw_ui.h"
 #include "animation_state.h"
 #include "ModelViewer/ModelViewer.h"
+#include "ReplayViewer/Viewer.h"
 
 extern void ExitMapBrowser() noexcept;
 
@@ -103,7 +104,7 @@ void MapBrowser::Tick()
         if (IsIconic(m_deviceResources->GetWindow())) {
             return;
         }
-        if (GetForegroundWindow() != m_deviceResources->GetWindow()) {
+        if (GetForegroundWindow() != m_deviceResources->GetWindow() && !ReplayViewer::active) {
             return;
         }
     }
@@ -219,6 +220,7 @@ void MapBrowser::Update(duration<double, std::milli> elapsed)
         }
     }
 
+    ReplayViewer::Update(elapsed.count() / 1000.0, m_dat_managers[0].get(), m_hash_index, m_map_renderer.get(), m_deviceResources.get());
     m_map_renderer->Update(elapsed.count() / 1000.0);
 }
 #pragma endregion
@@ -330,7 +332,9 @@ void MapBrowser::Render()
 
     // Render the main scene
     m_deviceResources->PIXBeginEvent(L"Render Scene");
+    ReplayViewer::BeforeScene();
     m_map_renderer->Render(m_deviceResources->GetRenderTargetView(), m_deviceResources->GetPickingRenderTargetView(), m_deviceResources->GetDepthStencilView());
+    ReplayViewer::AfterScene();
     m_deviceResources->PIXEndEvent();
 
     // Render skinned meshes with animation (after regular scene)
@@ -494,6 +498,9 @@ void MapBrowser::Render()
     // Draw the main UI
     if (m_show_error_msg) {
         ShowErrorMessage();
+    }
+    else if (ReplayViewer::active) {
+        ReplayViewer::DrawTimeBar();
     }
     else {
         draw_ui(m_dat_managers, m_dat_manager_to_show_in_dat_browser, m_map_renderer.get(), picking_info, m_csv_data, m_FPS_target, m_timer, m_extract_panel_info,

@@ -4,6 +4,7 @@
 #include "animation_state.h"
 #include "ModelViewer/ModelViewer.h"
 #include "Parsers/BB9AnimationParser.h"
+#include "ReplayViewer/Viewer.h"
 
 #include <codecvt>
 #include <set>
@@ -109,9 +110,11 @@ void apply_filter(const std::vector<int>& new_filter, std::unordered_set<int>& i
 }
 
 bool parse_file(DATManager* dat_manager, int index, MapRenderer* map_renderer,
-	std::unordered_map<int, std::vector<int>>& hash_index)
+	std::unordered_map<int, std::vector<int>>& dat_hash_index)
 {
 	bool success = false;
+	// Every lookup below goes through this: a file the archive lacks is counted, and a file's type is read when no scan gave it.
+	ReplayViewer::NamedFiles hash_index(dat_manager, dat_hash_index);
 
 	const auto MFT = dat_manager->get_MFT();
 	if (index >= MFT.size())
@@ -1503,7 +1506,12 @@ bool parse_file(DATManager* dat_manager, int index, MapRenderer* map_renderer,
 						terrain_dat_textures.push_back(dat_texture);
 					}
 				}
+				else
+				{
+					terrain_dat_textures.push_back({});
+				}
 			}
+			ReplayViewer::KeepTerrainTextureSlots(terrain_dat_textures);
 
 			// For displaying the texture atlas. Not used in rendering.
 			if (terrain_dat_textures.size() > 0)
@@ -1648,6 +1656,10 @@ bool parse_file(DATManager* dat_manager, int index, MapRenderer* map_renderer,
 						dat_manager->parse_ffna_model_file(mft_entry_it->second.at(0)));
 				}
 			}
+			else
+			{
+				selected_map_files.emplace_back();
+			}
 		}
 
 		// Load models
@@ -1665,6 +1677,10 @@ bool parse_file(DATManager* dat_manager, int index, MapRenderer* map_renderer,
 					auto map_model = dat_manager->parse_ffna_model_file(mft_entry_it->second.at(0));
 					selected_map_files.emplace_back(map_model);
 				}
+			}
+			else
+			{
+				selected_map_files.emplace_back();
 			}
 		}
 

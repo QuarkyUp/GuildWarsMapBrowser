@@ -32,7 +32,7 @@ void saveToFile(const std::string& type_string, int hash, int n, const unsigned 
 
 HANDLE GWDat::get_dat_filehandle(const TCHAR* file)
 {
-	auto file_handle = CreateFile(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+	auto file_handle = CreateFile(file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
 
 	if (file_handle == INVALID_HANDLE_VALUE)
 	{

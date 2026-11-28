@@ -897,10 +897,13 @@ public:
     PerCameraCB GetPerCameraCB() { return m_per_camera_cb_data; }
     void SetPerCameraCB(const PerCameraCB& per_camera_cb_data) { m_per_camera_cb_data = per_camera_cb_data; }
 
+    // The map's time given from outside (a replay's clock) in place of the frames' sum.
+    void SetTimeGiven(const double seconds) { m_time_given = seconds; }
+
     void Update(const double dt_seconds)
     {
         static double time_elapsed = 0;
-        time_elapsed += dt_seconds;
+        time_elapsed = m_time_given ? *m_time_given : time_elapsed + dt_seconds;
 
         // Walk
         if (m_input_manager->IsKeyDown('W'))
@@ -1527,6 +1530,7 @@ private:
     uint32_t m_water_technique = 0;
     DirectX::XMFLOAT2 m_water_flow_dir = { 0.70710677f, 0.70710677f };
     bool m_water_reflection_runtime_allowed = false;
+    std::optional<double> m_time_given;
 
     PerCameraCB m_per_camera_cb_data;
 };

@@ -7,6 +7,7 @@
 #include "InputManager.h"
 #include "ModelViewer/ModelViewer.h"
 #include "Extract_BASS_DLL_resource.h"
+#include "ReplayViewer/Viewer.h"
 #include "imgui.h"
 #include <filesystem>
 #include <DbgHelp.h>
@@ -281,6 +282,7 @@ int WINAPI wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, 
 
         // Load settings
         GuiGlobalConstants::LoadSettings();
+        ReplayViewer::Start();
 
         int x = CW_USEDEFAULT;
         int y = CW_USEDEFAULT;
@@ -316,7 +318,7 @@ int WINAPI wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, 
         if (GuiGlobalConstants::window_width != -1 && GuiGlobalConstants::window_maximized) {
             showCmd = SW_SHOWMAXIMIZED;
         }
-        ShowWindow(hwnd, showCmd);
+        ShowWindow(hwnd, ReplayViewer::windowless ? SW_HIDE : showCmd);
         // TODO: Change nCmdShow to SW_SHOWMAXIMIZED to default to fullscreen.
 
         SetWindowLongPtr(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(g_map_browser.get()));
@@ -324,7 +326,7 @@ int WINAPI wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, 
         RECT rc;
         GetClientRect(hwnd, &rc);
 
-        if (const auto exeDirOpt = get_executable_directory())
+        if (const auto exeDirOpt = ReplayViewer::active ? std::nullopt : get_executable_directory())
         {
             const std::filesystem::path bassDllPath = *exeDirOpt / "bass.dll";
             const std::filesystem::path bassFxDllPath = *exeDirOpt / "bass_fx.dll";

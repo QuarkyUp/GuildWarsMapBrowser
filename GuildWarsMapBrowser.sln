@@ -7,6 +7,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "GuildWarsMapBrowser", "Guil
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "TracksCheck", "ReplayViewer\TracksCheck.vcxproj", "{A9C05B05-F89E-438C-9504-6EFA240D7705}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "ReplayTracks", "ReplayViewer\ReplayTracks.vcxproj", "{40AEFBD8-DCDB-4054-85B1-90322942B63A}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -31,6 +33,14 @@ Global
 		{A9C05B05-F89E-438C-9504-6EFA240D7705}.Release|x64.Build.0 = Release|x64
 		{A9C05B05-F89E-438C-9504-6EFA240D7705}.Release|x86.ActiveCfg = Release|Win32
 		{A9C05B05-F89E-438C-9504-6EFA240D7705}.Release|x86.Build.0 = Release|Win32
+		{40AEFBD8-DCDB-4054-85B1-90322942B63A}.Debug|x64.ActiveCfg = Debug|x64
+		{40AEFBD8-DCDB-4054-85B1-90322942B63A}.Debug|x64.Build.0 = Debug|x64
+		{40AEFBD8-DCDB-4054-85B1-90322942B63A}.Debug|x86.ActiveCfg = Debug|Win32
+		{40AEFBD8-DCDB-4054-85B1-90322942B63A}.Debug|x86.Build.0 = Debug|Win32
+		{40AEFBD8-DCDB-4054-85B1-90322942B63A}.Release|x64.ActiveCfg = Release|x64
+		{40AEFBD8-DCDB-4054-85B1-90322942B63A}.Release|x64.Build.0 = Release|x64
+		{40AEFBD8-DCDB-4054-85B1-90322942B63A}.Release|x86.ActiveCfg = Release|Win32
+		{40AEFBD8-DCDB-4054-85B1-90322942B63A}.Release|x86.Build.0 = Release|Win32
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
