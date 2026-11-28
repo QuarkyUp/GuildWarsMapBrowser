@@ -166,6 +166,7 @@ namespace ReplayTracks {
             std::vector<Sample<Vital>> energy;
             std::vector<Sample<float>> heights;
             std::vector<Sample<float>> facing;
+            std::vector<Sample<uint32_t>> model_states;
             std::vector<Sample<bool>> drawn;
             std::vector<Sample<Start>> clips;
             std::vector<Sample<Cast>> casts;
@@ -674,13 +675,15 @@ namespace ReplayTracks {
                         }
                         life->heights.push_back({keyframe->time_ms, body.z});
                         life->facing.push_back({keyframe->time_ms, body.clip.rotation});
+                        life->model_states.push_back({keyframe->time_ms, body.clip.model_state});
                         life->shown.push_back({keyframe->time_ms, {built->shown.size(), body.effects.size()}});
                         built->shown.insert(built->shown.end(), body.effects.begin(), body.effects.end());
                         const auto known = body.started_ms != ReplayFile::unknown_time;
                         const Sample<Start> started{known ? body.started_ms : keyframe->time_ms, {body.clip, known, true}};
-                        // A body's clip is the hook's start seen again, with the facing of the keyframe's moment in place of the start's.
+                        // A body's clip is the hook's start seen again, with the facing and the model state of the keyframe's moment in place of the start's.
                         if (std::ranges::none_of(life->clips, [&started](Sample<Start> held) {
                                 held.value.clip.rotation = started.value.clip.rotation;
+                                held.value.clip.model_state = started.value.clip.model_state;
                                 return held.time_ms == started.time_ms && held.value.known == started.value.known && held.value.clip == started.value.clip;
                             })) {
                             life->clips.push_back(started);
@@ -717,6 +720,7 @@ namespace ReplayTracks {
                 });
                 std::ranges::stable_sort(life.heights, {}, &Sample<float>::time_ms);
                 std::ranges::stable_sort(life.facing, {}, &Sample<float>::time_ms);
+                std::ranges::stable_sort(life.model_states, {}, &Sample<uint32_t>::time_ms);
                 std::ranges::stable_sort(life.drawn, {}, &Sample<bool>::time_ms);
                 std::ranges::stable_sort(life.shown, {}, &Sample<Shown>::time_ms);
             }
@@ -804,6 +808,10 @@ namespace ReplayTracks {
             if (facing) {
                 agent.rotation = facing->value;
             }
+            const auto model_state = Latest(life.model_states, time_ms);
+            if (model_state) {
+                agent.model_state = model_state->value;
+            }
             if (const auto drawn = Latest(life.drawn, time_ms)) {
                 agent.drawn = drawn->value;
             }
@@ -815,6 +823,9 @@ namespace ReplayTracks {
                 }
                 if (!facing || started->time_ms >= facing->time_ms) {
                     agent.rotation = started->value.clip.rotation;
+                }
+                if (!model_state || started->time_ms >= model_state->time_ms) {
+                    agent.model_state = started->value.clip.model_state;
                 }
             }
             agent.health = Now(Latest(life.health, time_ms)->value, clock.ticks);

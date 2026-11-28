@@ -99,6 +99,7 @@ namespace ReplayTracks {
         uint32_t order_agent = 0;
         std::optional<float> z;
         std::optional<float> rotation;
+        std::optional<uint32_t> model_state;
         std::optional<bool> drawn;
         std::optional<ClipState> clip;
         float health = 1.f;

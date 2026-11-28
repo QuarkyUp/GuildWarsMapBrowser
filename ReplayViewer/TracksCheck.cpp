@@ -93,7 +93,7 @@ namespace {
                 add(agent.item->item, agent.item->model_file, agent.item->type);
             }
             add(Bits(agent.x), Bits(agent.y), agent.plane, agent.walking, Bits(agent.order_x), Bits(agent.order_y), agent.order_plane, agent.order_agent);
-            add(agent.z.has_value(), Bits(agent.z.value_or(0.f)), agent.rotation.has_value(), Bits(agent.rotation.value_or(0.f)), agent.drawn.has_value(), agent.drawn.value_or(false));
+            add(agent.z.has_value(), Bits(agent.z.value_or(0.f)), agent.rotation.has_value(), Bits(agent.rotation.value_or(0.f)), agent.drawn.has_value(), agent.drawn.value_or(false), agent.model_state.has_value(), agent.model_state.value_or(0));
             add(agent.clip.has_value(), agent.cast.has_value(), Bits(agent.health), Bits(agent.energy), agent.effects.size(), agent.auras.size(), agent.visible_effects.size(), agent.visible_effects_ms);
             if (agent.clip) {
                 const auto& clip = agent.clip->clip;
@@ -254,6 +254,9 @@ namespace {
                 }
                 auto expected = clip;
                 expected.rotation = agent->clip->clip.rotation;
+                if (entry == contents.clips.size()) {
+                    expected.model_state = agent->clip->clip.model_state;
+                }
                 return agent->clip->clip == expected && (known ? agent->clip->started_ms == time_ms : !agent->clip->phase);
             };
             if (shows(time_ms)) {
@@ -386,6 +389,10 @@ namespace {
                     Check(found != Found::No && found != Found::Unheld, std::format("the body of agent {} in the keyframe at {} ms: its clip is not the tracks' at its start", body.clip.agent, keyframe.time_ms));
                 }
                 Check((agent->z && *agent->z == body.z) || heights_at[{body.clip.agent, keyframe.time_ms}] > 1, std::format("the body of agent {} in the keyframe at {} ms: its height is not the tracks'", body.clip.agent, keyframe.time_ms));
+                Check(
+                    agent->model_state == body.clip.model_state || std::ranges::contains(starts[body.clip.agent], keyframe.time_ms, &std::pair<uint32_t, size_t>::first),
+                    std::format("the body of agent {} in the keyframe at {} ms: its model state is not the tracks'", body.clip.agent, keyframe.time_ms)
+                );
                 Check(
                     agent->visible_effects_ms == keyframe.time_ms && std::ranges::equal(agent->visible_effects, body.effects),
                     std::format("the body of agent {} in the keyframe at {} ms: its visible effects are not the tracks'", body.clip.agent, keyframe.time_ms)
@@ -753,6 +760,7 @@ namespace {
         const ReplayFile::Clip clip_a{11, 3, 0xA1, 1, 2.f, 1.f, 68, 0.25f};
         const ReplayFile::Clip clip_b{10, 4, 0xB1, 2, 1.5f, 0.5f, 68, 0.5f};
         const ReplayFile::Clip clip_c{10, 5, 0xC1, 3, 1.f, 2.f, 96, 0.75f};
+        const ReplayFile::Clip clip_c_later{10, 5, 0xC1, 3, 1.f, 2.f, 100, 0.9f};
         const ReplayFile::Clip clip_d{11, 6, 0xD1, 4, 3.f, 1.f, 68, 1.f};
         const ReplayFile::Clip clip_e{20, 7, 0xE1, 5, 1.f, 1.5f, 68, 1.25f};
         const ReplayFile::Camera camera_a{{1.f, 2.f, 3.f}, {4.f, 5.f, 6.f}, 0.1f, 0.2f, 700.f, 1.3f};
@@ -827,7 +835,7 @@ namespace {
         emit(CharUpdateAgentModel, {n(11), n(8)});
         at(2000);
         ok &= writer.AppendKeyframe(
-            {0, 2000, ReplayFile::KeyframeKind::Periodic, {}, {packed(2000, PropLayers, {n(3), n(6), n(2)}), packed(2000, GadgetState, {n(12), n(4)})}, {{clip_c, 260, 1.5f, {{1, 350, 0}}}, {clip_d, ReplayFile::unknown_time, -7.f, {}}}}
+            {0, 2000, ReplayFile::KeyframeKind::Periodic, {}, {packed(2000, PropLayers, {n(3), n(6), n(2)}), packed(2000, GadgetState, {n(12), n(4)})}, {{clip_c_later, 260, 1.5f, {{1, 350, 0}}}, {clip_d, ReplayFile::unknown_time, -7.f, {}}}}
         );
         ok &= writer.AppendHeights(1999, {{11, -6.5f}});
         at(2510);
@@ -918,6 +926,10 @@ namespace {
         Check(
             !agent_at(10, 259)->clip && agent_at(10, 260)->clip->clip == clip_c && Near(*agent_at(10, 1260)->clip->phase, 2.f) && agent_at(10, 2000)->clip->started_ms == 260,
             "two starts in one millisecond: the later; its phase by its scale; a keyframe's body is that start"
+        );
+        Check(
+            agent_at(10, 2000)->clip->clip == clip_c && agent_at(10, 1999)->model_state == 96u && agent_at(10, 2000)->model_state == 100u && Near(*agent_at(10, 2000)->rotation, 0.9f) && !agent_at(10, 259)->model_state,
+            "a keyframe's body: the hook's start with the model state and the facing of the keyframe's moment"
         );
         Check(agent_at(11, 2000)->clip->clip == clip_d && !agent_at(11, 2000)->clip->phase && agent_at(11, 1999)->clip->clip == clip_a, "a keyframe body's clip of unknown start: its phase unknown");
         Check(
