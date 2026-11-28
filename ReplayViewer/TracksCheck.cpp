@@ -961,7 +961,7 @@ namespace {
                 recording.At(4100).props == std::vector{PropState{PropAnimate, 8, {1, 0}}},
             "props' and gadgets' states: each by its key, a gadget's gone with it, a chapter's from its keyframe"
         );
-        Check(!recording.At(1199).camera && *recording.At(1200).camera == camera_a && *recording.At(1260).camera == camera_b && !recording.At(4200).camera, "the camera: its latest sample, a chapter's own");
+        Check(*recording.At(1199).camera == camera_a && *recording.At(1200).camera == camera_a && *recording.At(1260).camera == camera_b && !recording.At(4200).camera, "the camera: its latest sample or its chapter's first, a chapter's own");
         Check(
             agent_at(11, 2509) && agent_at(11, 2509)->identity->born_ms == 40 && !agent_at(11, 2510) && agent_at(11, 2610)->identity->born_ms == 2610 && !agent_at(11, 2610)->clip && agent_at(11, 2610)->npc->model_file == 111,
             "an agent destroyed and made again: two lives"

@@ -56,7 +56,7 @@ Between two samples a value follows the game client's own rule where one is know
 agents' clock, a clip's phase from its recorded start and scale, an effect's end on the agents' clock) and a
 stopgap where none is yet: the agents' clock between two ticks runs at the recording's rate up to the next tick;
 a height between two samples is their straight line; a facing, the camera and the effects shown on a body are held
-from their latest sample.
+from their latest sample (the camera before a chapter's first sample is that sample's).
 
 ## The check
 

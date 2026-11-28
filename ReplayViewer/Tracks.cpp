@@ -854,8 +854,9 @@ namespace ReplayTracks {
                 state.props.push_back({static_cast<uint16_t>(key[0]), key[1], *latest->value});
             }
         }
-        if (const auto camera = Latest(folded.cameras, time_ms)) {
-            state.camera = &camera->value;
+        // Before a chapter's first camera sample the camera is that sample's: the recorder writes none while its map loads.
+        if (const auto camera = Latest(folded.cameras, time_ms); camera || !folded.cameras.empty()) {
+            state.camera = camera ? &camera->value : &folded.cameras.front().value;
         }
         return state;
     }

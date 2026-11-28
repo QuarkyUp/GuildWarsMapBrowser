@@ -14,7 +14,7 @@
 
 #include <chrono>
 #include <fstream>
-#include <set>
+#include <ranges>
 #include <sstream>
 
 extern void ExitMapBrowser() noexcept;
@@ -93,7 +93,7 @@ namespace {
     Clock replay_clock;
     bool clock_held = false;
     std::optional<uint32_t> shown_map_file;
-    std::set<int> absent_files;
+    std::vector<int> absent_files;
     size_t absent_terrain_textures = 0;
     bool recorder_camera = false;
     bool camera_pending = false;
@@ -141,6 +141,18 @@ namespace {
         return terrain->get_height_at(std::clamp(x, bounds.map_min_x, bounds.map_max_x), std::clamp(y, bounds.map_min_z, bounds.map_max_z));
     }
 
+    // The base's shadow and reflection passes put the camera back from its pitch and yaw, which moves a direction they did not make: it is given one they keep.
+    void Settle(Camera* camera)
+    {
+        auto pitch = 0.f, yaw = 0.f;
+        auto tries = 8;
+        do {
+            pitch = camera->GetPitch();
+            yaw = camera->GetYaw();
+            camera->SetOrientation(pitch, yaw);
+        } while ((camera->GetPitch() != pitch || camera->GetYaw() != yaw) && --tries);
+    }
+
     // Runs the command file up to the next command that needs a frame drawn and gives that frame's wall step, or nothing once the file has ended.
     std::optional<double> RunCommands(ReplayViewer::FileIndex& file_index)
     {
@@ -180,6 +192,7 @@ namespace {
                     in >> x >> y >> z >> yaw >> pitch;
                     renderer->GetCamera()->SetPosition(x, y, z);
                     renderer->GetCamera()->SetOrientation(XMConvertToRadians(pitch), XMConvertToRadians(yaw));
+                    Settle(renderer->GetCamera());
                 }
             }
             else if (verb == "markers") {
@@ -309,6 +322,9 @@ void ReplayViewer::Start()
         replay_clock.duration_ms = recording.DurationMs();
         if (windowless) {
             Log(std::format("started: {} commands, a recording of {} ms in {} chapters", commands.size(), recording.DurationMs(), recording.Chapters().size()));
+            for (const auto& chapter : recording.Chapters()) {
+                Log(std::format("chapter from {} ms to {} ms: map {}, map file {}", chapter.time_ms, chapter.end_ms, chapter.map_id, chapter.map_file));
+            }
         }
     }
     LocalFree(arguments);
@@ -323,7 +339,9 @@ ReplayViewer::FileIndex::iterator ReplayViewer::NamedFiles::find(const int file_
 {
     const auto found = index.find(file_id);
     if (found == index.end()) {
-        absent_files.insert(file_id);
+        if (std::ranges::find(absent_files, file_id) == absent_files.end()) {
+            absent_files.push_back(file_id);
+        }
     }
     else if (dat_manager->get_MFT()[found->second.at(0)].type == NOTREAD) {
         delete[] dat_manager->read_file(found->second.at(0));
@@ -391,7 +409,7 @@ void ReplayViewer::Update(const double wall_seconds, DATManager* dat_manager, Fi
         absent_terrain_textures = 0;
         const auto found = file_index.find(static_cast<int>(map_file));
         if (found == file_index.end()) {
-            absent_files.insert(static_cast<int>(map_file));
+            absent_files.push_back(static_cast<int>(map_file));
             map_renderer->ClearSceneForModeSwitch();
             selected_map_file_index = -1;
         }
@@ -404,8 +422,12 @@ void ReplayViewer::Update(const double wall_seconds, DATManager* dat_manager, Fi
         clock_held = true;
         camera_pending = !windowless;
         if (windowless) {
-            Log(std::format("map file {} at {} ms: {:.2f} s, terrain {}, {} files absent of which {} terrain textures", map_file, state.time_ms, std::chrono::duration<double>(steady_clock::now() - frame_started).count(),
-                            map_renderer->GetTerrain() ? "built" : "none", absent_files.size(), absent_terrain_textures));
+            std::string first_absent;
+            for (const auto file_id : absent_files | std::views::take(40)) {
+                first_absent += std::format(" {}", file_id);
+            }
+            Log(std::format("map file {} at {} ms: {:.2f} s, terrain {}, {} files absent of which {} terrain textures; the first absent, in the order asked:{}", map_file, state.time_ms,
+                            std::chrono::duration<double>(steady_clock::now() - frame_started).count(), map_renderer->GetTerrain() ? "built" : "none", absent_files.size(), absent_terrain_textures, first_absent));
         }
     }
     map_renderer->SetTimeGiven(replay_clock.time_ms / 1000.);
@@ -438,6 +460,7 @@ void ReplayViewer::Update(const double wall_seconds, DATManager* dat_manager, Fi
     if ((recorder_camera || camera_pending) && state.camera && state.camera->position != state.camera->look_at) {
         // A stopgap: the recorded field of view is not applied, what the client derives from it is not read yet.
         map_renderer->GetCamera()->LookAt(World(state.camera->position), World(state.camera->look_at), XMVectorSet(0.f, 1.f, 0.f, 0.f));
+        Settle(map_renderer->GetCamera());
         camera_pending = false;
     }
     if (!loading) {
