@@ -1,4 +1,4 @@
-# Replay
+# Replay viewer
 
 An addition to Guild Wars Map Browser, kept in this one folder: reading a recording of a Guild Wars PvE session
 (a `.gwrec` file written by GWToolbox++'s replay recorder) so that it can be watched on the map, forward and
@@ -13,7 +13,7 @@ The rest of the repository is Jonathan Bjørn Greve's Guild Wars Map Browser
 The project file asks for the v145 toolset (Visual Studio 2026). `build.ps1` builds the whole solution with the
 newest toolset that is installed, given to MSBuild on its command line, and changes no file:
 
-    powershell -ExecutionPolicy Bypass -File Replay\build.ps1
+    powershell -ExecutionPolicy Bypass -File ReplayViewer\build.ps1
 
 It finds MSBuild with `vswhere`, and builds Release for x86 as the main README advises (`-Configuration` and
 `-Platform` choose another, `-Log <file>` keeps MSBuild's log). In Visual Studio 2022's own window the solution
@@ -31,7 +31,7 @@ folds those messages (`ReplayState`). They stand on the C++ standard library alo
 - **They are never edited here.** A change is made in GWToolbox++, where the recorder writes the format, then
   copied: set the new commit in `copy-reader.ps1` and run
 
-      powershell -ExecutionPolicy Bypass -File Replay\copy-reader.ps1 -Toolbox <path to a GWToolbox++ clone>
+      powershell -ExecutionPolicy Bypass -File ReplayViewer\copy-reader.ps1 -Toolbox <path to a GWToolbox++ clone>
 
   With `-Check` it copies nothing and only says whether each file here is the one of that commit (by git's blob
   id, which is the same whether a checkout wrote LF or CRLF line ends).

@@ -5,7 +5,7 @@ VisualStudioVersion = 17.4.33403.182
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "GuildWarsMapBrowser", "GuildWarsMapBrowser.vcxproj", "{F754687F-D82A-40C0-BF99-BC2143E8AFB8}"
 EndProject
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "TracksCheck", "Replay\TracksCheck.vcxproj", "{A9C05B05-F89E-438C-9504-6EFA240D7705}"
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "TracksCheck", "ReplayViewer\TracksCheck.vcxproj", "{A9C05B05-F89E-438C-9504-6EFA240D7705}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
