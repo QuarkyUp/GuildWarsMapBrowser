@@ -1,12 +1,55 @@
 # Replay viewer
 
-An addition to Guild Wars Map Browser, kept in this one folder: reading a recording of a Guild Wars PvE session
-(a `.gwrec` file written by GWToolbox++'s replay recorder) so that it can be watched on the map, forward and
-backward. Nothing here is drawn yet: this folder holds how a recording is read and what the world's state is at a
-time.
+An addition to Guild Wars Map Browser, kept in this one folder: watching a recording of a Guild Wars PvE session
+(a `.gwrec` file written by GWToolbox++'s replay recorder) on its map, forward and backward. It reads the
+watcher's own `Gw.dat` and the recording, nothing else.
 
 The rest of the repository is Jonathan Bjørn Greve's Guild Wars Map Browser
 (https://github.com/Jonathan-Greve/GuildWarsMapBrowser), under its `LICENSE.txt`.
+
+## Watching a recording
+
+    Release\GuildWarsMapBrowser.exe --replay <path to Gw.dat> <recording.gwrec>
+
+Started so, the program is the replay viewer: it loads the map the recording names (found by its file id in the
+archive's own table: the archive is not scanned), draws a marker for each agent, and shows a time bar instead of
+the browser's panels. Started without `--replay` it is the map browser, unchanged. The game may run beside it:
+the archive is opened shared, and the picture is drawn whether or not the window is in front.
+
+- The time bar: play and pause (Space), the speed (x 0.25 to x 4, and the same backward), the time, a bar to
+  scrub on which each chapter's start is a white line and its load a yellow span, Left and Right for 5 s back and
+  forth.
+- One replay clock gives every frame: the tracks' time and the map's own (water, shore, sky). Paused, nothing of
+  the replay moves; backward, all of it runs in reverse. Both ends of the recording hold the clock, and it waits
+  while a map loads.
+- The camera is the map browser's free one (W A S D Q E, the right mouse button held to look; the keys act only
+  while the window is in front), first placed where the recorder's camera was. "Recorder's camera" follows the
+  camera the recording holds (its position and its target; the recorded field of view is not applied yet).
+- A marker is a box by kind: an NPC orange, a player blue, a gadget green, an item yellow, anything else
+  magenta, with a white bar on the side it faces when the recording knows its facing. It stands at the recorded
+  height when the state holds one, else on the map's ground.
+- A file the map names that the archive lacks is counted and said on the time bar; a missing terrain texture or
+  prop leaves its slot empty and the others stay as they are.
+
+Not drawn yet: the bodies themselves (models, clips), effects, projectiles, names, sound.
+
+## Drawing frames with no window
+
+    Release\GuildWarsMapBrowser.exe --replay <Gw.dat> <recording.gwrec> --frames <command file> <output folder>
+
+The same frame code with the window created and never shown, a 1280 x 720 picture, no key read. The command file
+holds one command a line (`#` starts a comment) and the program leaves at its end; its log is
+`<output folder>\<command file's name>.log`, each line stamped with the seconds since the process began.
+
+- `time <ms>`, `play <speed>`, `pause`, `steps <count> <wall seconds>` (frames driven by the clock's own code),
+  `clock` (logs the time it shows);
+- `camera free <x> <y> <z> <yaw> <pitch>` (the map's space, degrees), `camera recorder`, `markers on|off`,
+  `props on|off`;
+- `hide <file id>`, `hidemod <modulus> <remainder>`, `keeponly <file id>`: file ids taken out of the index before
+  a load, which to the loader is an archive without them;
+- `shot <png>` (the scene's own render target, before the time bar is drawn), `places <txt>` (each marker's
+  place and where it lands in the picture), `heights <txt>` (each recorded height with the ground's under it),
+  `cost` (the time the state and the markers take a frame).
 
 ## Building with Visual Studio 2022
 
@@ -57,6 +100,9 @@ agents' clock, a clip's phase from its recorded start and scale, an effect's end
 stopgap where none is yet: the agents' clock between two ticks runs at the recording's rate up to the next tick;
 a height between two samples is their straight line; a facing, the camera and the effects shown on a body are held
 from their latest sample (the camera before a chapter's first sample is that sample's).
+
+`ReplayTracks.vcxproj` builds the reader and the tracks as a static library, which the program and the check
+below both link.
 
 ## The check
 

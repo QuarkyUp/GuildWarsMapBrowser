@@ -125,12 +125,17 @@ namespace {
         FILETIME created, exited, kernel, user, now;
         GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user);
         GetSystemTimeAsFileTime(&now);
-        const auto ticks = [](const FILETIME& time) { return (static_cast<uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime; };
+        const auto ticks = [](const FILETIME& time) {
+            return (static_cast<uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+        };
         log_file << std::format("{:9.3f} s  {}", static_cast<double>(ticks(now) - ticks(created)) / 1e7, line) << std::endl;
     }
 
     // The recording's x and y lie on the map's ground plane and its z grows downward: the map's own space is (x, -z, y), y up.
-    XMVECTOR World(const std::array<float, 3>& point) { return XMVectorSet(point[0], -point[2], point[1], 0.f); }
+    XMVECTOR World(const std::array<float, 3>& point)
+    {
+        return XMVectorSet(point[0], -point[2], point[1], 0.f);
+    }
 
     float GroundAt(const Terrain* terrain, const float x, const float y)
     {
@@ -215,12 +220,16 @@ namespace {
             else if (verb == "hidemod") {
                 auto modulus = 1, remainder = 0;
                 in >> modulus >> remainder;
-                Log(std::format("hidemod {} {}: {} file ids taken out of the index", modulus, remainder, std::erase_if(file_index, [&](const auto& entry) { return entry.first % modulus == remainder; })));
+                Log(std::format("hidemod {} {}: {} file ids taken out of the index", modulus, remainder, std::erase_if(file_index, [&](const auto& entry) {
+                                    return entry.first % modulus == remainder;
+                                })));
             }
             else if (verb == "keeponly") {
                 auto file_id = 0;
                 in >> file_id;
-                Log(std::format("keeponly {}: {} file ids taken out of the index", file_id, std::erase_if(file_index, [&](const auto& entry) { return entry.first != file_id; })));
+                Log(std::format("keeponly {}: {} file ids taken out of the index", file_id, std::erase_if(file_index, [&](const auto& entry) {
+                                    return entry.first != file_id;
+                                })));
             }
             else if (verb == "shot") {
                 in >> word;
@@ -245,7 +254,9 @@ namespace {
                         continue;
                     }
                     for (const auto& height : sample.agents) {
-                        const auto agent = std::ranges::find(then.agents, height.agent, [](const ReplayTracks::AgentState& held) { return held.identity->agent; });
+                        const auto agent = std::ranges::find(then.agents, height.agent, [](const ReplayTracks::AgentState& held) {
+                            return held.identity->agent;
+                        });
                         if (agent != then.agents.end()) {
                             out << std::format("{} {} {} {} {} {} {}\n", sample.time_ms, height.agent, agent->x, agent->y, agent->plane, height.z, GroundAt(renderer->GetTerrain(), agent->x, agent->y));
                             written++;
@@ -255,9 +266,13 @@ namespace {
                 Log(std::format("heights: {} recorded heights on map file {} written with the ground's height under each, {}", written, shown_map_file.value_or(0), word));
             }
             else if (verb == "cost") {
-                const auto mean_us = [](const Cost& cost) { return frames_counted ? std::chrono::duration<double, std::micro>(cost.total).count() / frames_counted : 0.; };
-                Log(std::format("cost over {} frames with no load: the state and the markers {:.1f} us a frame (most {:.1f}); from the frame's update to its scene drawn {:.1f} us (most {:.1f})", frames_counted, mean_us(our_part),
-                                std::chrono::duration<double, std::micro>(our_part.most).count(), mean_us(whole_frame), std::chrono::duration<double, std::micro>(whole_frame.most).count()));
+                const auto mean_us = [](const Cost& cost) {
+                    return frames_counted ? std::chrono::duration<double, std::micro>(cost.total).count() / frames_counted : 0.;
+                };
+                Log(std::format(
+                    "cost over {} frames with no load: the state and the markers {:.1f} us a frame (most {:.1f}); from the frame's update to its scene drawn {:.1f} us (most {:.1f})", frames_counted, mean_us(our_part),
+                    std::chrono::duration<double, std::micro>(our_part.most).count(), mean_us(whole_frame), std::chrono::duration<double, std::micro>(whole_frame.most).count()
+                ));
                 our_part = whole_frame = {};
                 frames_counted = 0;
             }
@@ -354,7 +369,9 @@ void ReplayViewer::KeepTerrainTextureSlots(std::vector<DatTexture>& textures)
     if (textures.empty()) {
         textures.emplace_back();
     }
-    const auto sized = std::ranges::find_if(textures, [](const DatTexture& texture) { return texture.width > 0; });
+    const auto sized = std::ranges::find_if(textures, [](const DatTexture& texture) {
+        return texture.width > 0;
+    });
     const auto width = sized == textures.end() ? 4 : sized->width;
     const auto height = sized == textures.end() ? 4 : sized->height;
     absent_terrain_textures = 0;
@@ -418,7 +435,7 @@ void ReplayViewer::Update(const double wall_seconds, DATManager* dat_manager, Fi
             delete[] dat_manager->read_file(found->second.at(0));
             parse_file(dat_manager, found->second.at(0), map_renderer, file_index);
         }
-        // Wall time spent loading is not replay time, and a new map is first seen from where the recorder's camera was.
+        // Wall time spent loading is not replay time; in the window a new map is first seen from where the recorder's camera was.
         clock_held = true;
         camera_pending = !windowless;
         if (windowless) {
@@ -426,8 +443,10 @@ void ReplayViewer::Update(const double wall_seconds, DATManager* dat_manager, Fi
             for (const auto file_id : absent_files | std::views::take(40)) {
                 first_absent += std::format(" {}", file_id);
             }
-            Log(std::format("map file {} at {} ms: {:.2f} s, terrain {}, {} files absent of which {} terrain textures; the first absent, in the order asked:{}", map_file, state.time_ms,
-                            std::chrono::duration<double>(steady_clock::now() - frame_started).count(), map_renderer->GetTerrain() ? "built" : "none", absent_files.size(), absent_terrain_textures, first_absent));
+            Log(std::format(
+                "map file {} at {} ms: {:.2f} s, terrain {}, {} files absent of which {} terrain textures; the first absent, in the order asked:{}", map_file, state.time_ms, std::chrono::duration<double>(steady_clock::now() - frame_started).count(),
+                map_renderer->GetTerrain() ? "built" : "none", absent_files.size(), absent_terrain_textures, first_absent
+            ));
         }
     }
     map_renderer->SetTimeGiven(replay_clock.time_ms / 1000.);
@@ -521,8 +540,15 @@ void ReplayViewer::AfterScene()
         for (const auto& [agent, centre] : placed) {
             const auto clip = XMVector3Transform(XMLoadFloat3(&centre), view_projection);
             const auto depth = XMVectorGetW(clip);
-            out << std::format("{} {} {} {} {} {} {} {} {} {} {}\n", agent->identity->agent, static_cast<int>(agent->identity->kind), agent->x, agent->y, centre.y, (XMVectorGetX(clip) / depth + 1.f) / 2.f * static_cast<float>(size.right - size.left),
-                               (1.f - XMVectorGetY(clip) / depth) / 2.f * static_cast<float>(size.bottom - size.top), depth, agent->z.has_value(), agent->rotation ? std::format("{}", *agent->rotation) : "none", agent->walking);
+            auto ground_between = false;
+            for (auto i = 1; i < 256 && !ground_between; i++) {
+                const auto point = XMVectorLerp(XMLoadFloat3(&eye), XMLoadFloat3(&centre), static_cast<float>(i) / 256.f);
+                ground_between = XMVectorGetY(point) < GroundAt(renderer->GetTerrain(), XMVectorGetX(point), XMVectorGetZ(point));
+            }
+            out << std::format(
+                "{} {} {} {} {} {} {} {} {} {} {} {}\n", agent->identity->agent, static_cast<int>(agent->identity->kind), agent->x, agent->y, centre.y, (XMVectorGetX(clip) / depth + 1.f) / 2.f * static_cast<float>(size.right - size.left),
+                (1.f - XMVectorGetY(clip) / depth) / 2.f * static_cast<float>(size.bottom - size.top), depth, agent->z.has_value(), agent->rotation ? std::format("{}", *agent->rotation) : "none", agent->walking, ground_between
+            );
         }
         Log(std::format("places {}: {} markers", pending_places.filename().string(), placed.size()));
         pending_places.clear();
@@ -555,7 +581,9 @@ void ReplayViewer::DrawTimeBar()
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    const auto shown = [](const double time_ms) { return std::format("{}:{:06.3f}", static_cast<int>(time_ms / 60000.), std::fmod(time_ms, 60000.) / 1000.); };
+    const auto shown = [](const double time_ms) {
+        return std::format("{}:{:06.3f}", static_cast<int>(time_ms / 60000.), std::fmod(time_ms, 60000.) / 1000.);
+    };
     ImGui::TextUnformatted(std::format("{} / {}", shown(replay_clock.time_ms), shown(replay_clock.duration_ms)).c_str());
     ImGui::SameLine();
     ImGui::Checkbox("Recorder's camera", &recorder_camera);
@@ -572,7 +600,9 @@ void ReplayViewer::DrawTimeBar()
     ImGui::SliderScalar("##time", ImGuiDataType_Double, &replay_clock.time_ms, &start_ms, &replay_clock.duration_ms, "");
     const auto left = ImGui::GetItemRectMin();
     const auto right = ImGui::GetItemRectMax();
-    const auto along = [&](const uint32_t time_ms) { return left.x + (right.x - left.x) * static_cast<float>(time_ms / std::max(replay_clock.duration_ms, 1.)); };
+    const auto along = [&](const uint32_t time_ms) {
+        return left.x + (right.x - left.x) * static_cast<float>(time_ms / std::max(replay_clock.duration_ms, 1.));
+    };
     for (const auto& chapter : recording.Chapters()) {
         if (chapter.connected_ms != ReplayFile::unknown_time) {
             ImGui::GetWindowDrawList()->AddRectFilled({along(chapter.time_ms), left.y}, {along(chapter.connected_ms), right.y}, IM_COL32(255, 200, 50, 90));
