@@ -93,6 +93,7 @@ namespace {
     Clock replay_clock;
     bool clock_held = false;
     std::optional<uint32_t> shown_map_file;
+    std::optional<size_t> shown_chapter;
     std::vector<int> absent_files;
     size_t absent_terrain_textures = 0;
     bool recorder_camera = false;
@@ -188,6 +189,18 @@ namespace {
             }
             else if (verb == "clock") {
                 Log(std::format("clock: {} ms, {}, speed {}", replay_clock.time_ms, replay_clock.playing ? "playing" : "paused", replay_clock.speed));
+            }
+            else if (verb == "key") {
+                in >> word;
+                const auto key = word == "space" ? ImGuiKey_Space : word == "left" ? ImGuiKey_LeftArrow : word == "right" ? ImGuiKey_RightArrow : word == "up" ? ImGuiKey_UpArrow : ImGuiKey_DownArrow;
+                ImGui::GetIO().AddKeyEvent(key, true);
+                ImGui::GetIO().AddKeyEvent(key, false);
+            }
+            else if (verb == "mouse") {
+                auto x = 0.f, y = 0.f;
+                in >> x >> y >> word;
+                ImGui::GetIO().AddMousePosEvent(x, y);
+                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, word == "down");
             }
             else if (verb == "camera") {
                 in >> word;
@@ -420,6 +433,10 @@ void ReplayViewer::Update(const double wall_seconds, DATManager* dat_manager, Fi
     state = recording.At(static_cast<uint32_t>(replay_clock.time_ms));
     const auto map_file = recording.Chapters()[state.chapter].map_file;
     const auto loading = shown_map_file != map_file;
+    if (windowless && shown_chapter != state.chapter) {
+        Log(std::format("chapter {} entered at {} ms: map {}, map file {}{}", state.chapter + 1, state.time_ms, recording.Chapters()[state.chapter].map_id, map_file, loading ? "" : ", the file shown already: nothing to load"));
+    }
+    shown_chapter = state.chapter;
     if (loading) {
         shown_map_file = map_file;
         absent_files.clear();
@@ -570,6 +587,10 @@ void ReplayViewer::DrawTimeBar()
     if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
         replay_clock.Seek(replay_clock.time_ms + 5000.);
     }
+    if (const auto faster = ImGui::IsKeyPressed(ImGuiKey_UpArrow); faster || ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
+        const auto current = std::ranges::find(speeds, replay_clock.speed) - speeds.begin();
+        replay_clock.speed = speeds[std::clamp<ptrdiff_t>(current + (faster ? 1 : -1), 0, std::ssize(speeds) - 1)];
+    }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(80.f);
     if (ImGui::BeginCombo("##speed", std::format("x {}", replay_clock.speed).c_str())) {
@@ -590,7 +611,9 @@ void ReplayViewer::DrawTimeBar()
     ImGui::SameLine();
     ImGui::Checkbox("Markers", &show_markers);
     ImGui::SameLine();
-    ImGui::TextUnformatted(std::format("map file {}, {} agents{}", shown_map_file.value_or(0), state.agents.size(), state.loading ? ", loading" : "").c_str());
+    ImGui::TextUnformatted(
+        std::format("chapter {} of {}: map {}, file {}, {} agents{}", state.chapter + 1, recording.Chapters().size(), recording.Chapters()[state.chapter].map_id, shown_map_file.value_or(0), state.agents.size(), state.loading ? ", loading" : "").c_str()
+    );
     if (!absent_files.empty()) {
         ImGui::SameLine();
         ImGui::TextColored({1.f, 0.8f, 0.2f, 1.f}, "%zu files of this map are not in the archive", absent_files.size());

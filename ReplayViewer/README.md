@@ -16,9 +16,9 @@ archive's own table: the archive is not scanned), draws a marker for each agent,
 the browser's panels. Started without `--replay` it is the map browser, unchanged. The game may run beside it:
 the archive is opened shared, and the picture is drawn whether or not the window is in front.
 
-- The time bar: play and pause (Space), the speed (x 0.25 to x 4, and the same backward), the time, a bar to
-  scrub on which each chapter's start is a white line and its load a yellow span, Left and Right for 5 s back and
-  forth.
+- The time bar: play and pause (Space), the speed (x 0.25 to x 4, and the same backward; Up and Down step
+  through them), the time, a bar to scrub on which each chapter's start is a white line and its load a yellow
+  span, Left and Right for 5 s back and forth.
 - One replay clock gives every frame: the tracks' time and the map's own (water, shore, sky). Paused, nothing of
   the replay moves; backward, all of it runs in reverse. Both ends of the recording hold the clock, and it waits
   while a map loads.
@@ -43,6 +43,8 @@ holds one command a line (`#` starts a comment) and the program leaves at its en
 
 - `time <ms>`, `play <speed>`, `pause`, `steps <count> <wall seconds>` (frames driven by the clock's own code),
   `clock` (logs the time it shows);
+- `key space|left|right|up|down` and `mouse <x> <y> down|up`: a key press or a mouse button given to the time
+  bar through DearImGui's own event queue, no key or mouse of the desktop read;
 - `camera free <x> <y> <z> <yaw> <pitch>` (the map's space, degrees), `camera recorder`, `markers on|off`,
   `props on|off`;
 - `hide <file id>`, `hidemod <modulus> <remainder>`, `keeponly <file id>`: file ids taken out of the index before
