@@ -40,6 +40,7 @@ namespace {
     WindowSettings saved_window;
     ReplayViewer::Cost whole_frame;
     int frames_counted = 0;
+    int hidden_water = -1;
 } // namespace
 
 void ReplayViewer::Log(const std::string& line)
@@ -137,6 +138,17 @@ std::optional<double> ReplayViewer::RunCommands(FileIndex& file_index)
             in >> word;
             show_bodies = word == "on";
         }
+        else if (verb == "mirror") {
+            in >> word;
+            mirror_bodies = word == "on";
+        }
+        else if (verb == "water") {
+            // The base draws its water by its mesh's number, whatever that mesh's own switch says: without the number neither the water nor its mirror pass is drawn.
+            in >> word;
+            if ((word == "on") == (renderer->GetWaterMeshId() < 0)) {
+                renderer->SetWaterMeshId(std::exchange(hidden_water, renderer->GetWaterMeshId()));
+            }
+        }
         else if (verb == "only") {
             in >> only_agent;
         }
@@ -192,21 +204,29 @@ std::optional<double> ReplayViewer::RunCommands(FileIndex& file_index)
                 return file_index.contains(static_cast<int>(file)) ? "found" : "absent";
             };
             for (size_t c = 0; c < recording.Chapters().size(); c++) {
-                for (const auto& use : recording.NpcUses(c)) {
-                    const auto& row = *use.row;
-                    out << std::format(
-                        "row {} {} model {} {} texture {} {} adjustment {:#010x} appearance {:#x} flags {:#x} profession {} level {} most {} files {}", c + 1, row.npc, row.model_file, in_archive(row.model_file), row.texture_file,
-                        row.texture_file ? in_archive(row.texture_file) : "none", row.scale, row.appearance, row.flags, row.profession, row.level, use.most_at_once, row.files.size()
-                    );
-                    for (const auto file : row.files) {
-                        out << std::format(" {}", file);
+                for (const auto& use : recording.RowUses(c)) {
+                    if (use.npc) {
+                        const auto& row = *use.npc;
+                        out << std::format(
+                            "row {} npc {} model {} {} texture {} {} adjustment {:#010x} appearance {:#x} flags {:#x} profession {} level {} most {} files {}", c + 1, row.npc, row.model_file, in_archive(row.model_file), row.texture_file,
+                            row.texture_file ? in_archive(row.texture_file) : "none", row.scale, row.appearance, row.flags, row.profession, row.level, use.most_at_once, row.files.size()
+                        );
+                        for (const auto file : row.files) {
+                            out << std::format(" {}", file);
+                        }
+                    }
+                    else if (use.gadget) {
+                        out << std::format("row {} gadget {} model {} {} flags {:#x} scale {} most {}", c + 1, use.gadget->gadget_class, use.gadget->model_file, in_archive(use.gadget->model_file), use.gadget->flags, use.gadget->scale, use.most_at_once);
+                    }
+                    else {
+                        out << std::format("row {} item {} model {} {} type {} most {}", c + 1, use.item->item, use.item->model_file, in_archive(use.item->model_file), use.item->type, use.most_at_once);
                     }
                     out << "\n";
-                    for (const auto file : BodyFiles(row)) {
+                    for (const auto file : BodyOf(use.npc, use.gadget, use.item).files) {
                         const auto& body = read.contains(file) ? read[file] : read[file] = LoadBody(file_index, file);
                         out << std::format(
-                            "body {} {} {} {} {} meshes {} vertices {} triangles {} textures {} {} box {} {} {} {} {} {} seconds {:.4f}\n", c + 1, row.npc, file, body.result, body.other_format ? "BB8" : "FA0", body.meshes.size(), body.vertices,
-                            body.triangles, body.textures_loaded, body.textures_named, body.least.x, body.least.y, body.least.z, body.most.x, body.most.y, body.most.z, body.seconds
+                            "body {} {} {} {} meshes {} vertices {} triangles {} textures {} {} box {} {} {} {} {} {} seconds {:.4f}\n", c + 1, file, body.result, body.other_format ? "BB8" : "FA0", body.meshes.size(), body.vertices, body.triangles,
+                            body.textures_loaded, body.textures_named, body.least.x, body.least.y, body.least.z, body.most.x, body.most.y, body.most.z, body.seconds
                         );
                     }
                 }
@@ -294,10 +314,14 @@ void ReplayViewer::SceneDrawn()
         ScratchImage picked;
         const auto result = CaptureTexture(device->GetD3DDevice(), device->GetD3DDeviceContext(), device->GetPickingRenderTarget(), picked);
         std::ofstream out(pending_standing);
+        const auto present = [](const ReplayTracks::AgentKind kind) {
+            return std::ranges::count_if(state.agents, [kind](const ReplayTracks::AgentState& agent) {
+                return agent.identity->kind == kind && !(agent.drawn && !*agent.drawn);
+            });
+        };
         out << std::format(
-            "clock {} picture {} {} camera {} {} {} picking {:#x} npcs {}\n", replay_clock.time_ms, width, height, eye.x, eye.y, eye.z, static_cast<uint32_t>(result), std::ranges::count_if(state.agents, [](const ReplayTracks::AgentState& agent) {
-                return agent.identity->kind == ReplayTracks::AgentKind::Npc && !(agent.drawn && !*agent.drawn);
-            })
+            "clock {} picture {} {} camera {} {} {} picking {:#x} npcs {} gadgets {} items {}\n", replay_clock.time_ms, width, height, eye.x, eye.y, eye.z, static_cast<uint32_t>(result), present(ReplayTracks::AgentKind::Npc),
+            present(ReplayTracks::AgentKind::Gadget), present(ReplayTracks::AgentKind::Item)
         );
         if (SUCCEEDED(result)) {
             const auto& image = *picked.GetImage(0, 0, 0);
@@ -327,7 +351,7 @@ void ReplayViewer::SceneDrawn()
             }
             for (size_t s = 0; s < standing.size(); s++) {
                 const auto& stands = standing[s];
-                const auto& box = looks[static_cast<size_t>(ReplayTracks::AgentKind::Npc)].size;
+                const auto& box = looks[static_cast<size_t>(stands.agent->identity->kind)].size;
                 const auto& least = stands.body->least;
                 const auto& most = stands.body->most;
                 auto left = FLT_MAX, top = FLT_MAX, right = -FLT_MAX, bottom = -FLT_MAX, nearest = FLT_MAX;
@@ -365,6 +389,15 @@ void ReplayViewer::SceneDrawn()
                     }
                     of_rest = in_box - own - of_bodies - of_props - of_terrain;
                 }
+                size_t own_in_stored_box = 0;
+                if (body_nearest > 0.f && body_right >= 0.f && body_left < width && body_bottom >= 0.f && body_top < height) {
+                    for (auto y = static_cast<size_t>(std::max(body_top, 0.f)); y <= static_cast<size_t>(std::min(body_bottom, height - 1.f)); y++) {
+                        for (auto x = static_cast<size_t>(std::max(body_left, 0.f)); x <= static_cast<size_t>(std::min(body_right, width - 1.f)); x++) {
+                            const auto owner = owners.find(id_at(x, y));
+                            own_in_stored_box += owner != owners.end() && owner->second == s;
+                        }
+                    }
+                }
                 const XMFLOAT3 centre = {stands.stood._41, stands.ground + box.y / 2.f, stands.stood._43};
                 auto ground_between = false;
                 for (auto i = 1; i < 256 && !ground_between; i++) {
@@ -372,9 +405,13 @@ void ReplayViewer::SceneDrawn()
                     ground_between = XMVectorGetY(point) < GroundAt(renderer->GetTerrain(), XMVectorGetX(point), XMVectorGetZ(point));
                 }
                 out << std::format(
-                    "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n", stands.agent->identity->agent, stands.agent->npc->npc, stands.file, stands.agent->x, stands.agent->y, stands.ground,
-                    stands.agent->z.has_value(), stands.agent->rotation ? std::format("{}", *stands.agent->rotation) : "none", stands.scale, stands.ground + stands.scale * stands.body->least.y, stands.ground + stands.scale * stands.body->most.y, nearest,
-                    left, top, right, bottom, in_box, own, of_bodies, of_props, of_terrain, of_rest, anywhere[s], ground_between, body_nearest, body_left, body_top, body_right, body_bottom
+                    "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n", stands.agent->identity->agent, static_cast<int>(stands.agent->identity->kind),
+                    stands.agent->gadget ? stands.agent->gadget->gadget_class
+                    : stands.agent->item ? stands.agent->item->item
+                                         : stands.agent->npc->npc,
+                    stands.file, stands.agent->x, stands.agent->y, stands.ground, stands.agent->z.has_value(), stands.agent->rotation ? std::format("{}", *stands.agent->rotation) : "none", stands.scale, stands.ground + stands.scale * stands.body->least.y,
+                    stands.ground + stands.scale * stands.body->most.y, nearest, left, top, right, bottom, in_box, own, of_bodies, of_props, of_terrain, of_rest, anywhere[s], ground_between, body_nearest, body_left, body_top, body_right, body_bottom,
+                    own_in_stored_box
                 );
             }
         }

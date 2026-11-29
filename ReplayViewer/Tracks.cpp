@@ -182,7 +182,7 @@ namespace ReplayTracks {
         struct Hold {
             uint32_t time_ms = 0;
             int change = 0;
-            const NpcRow* row = nullptr;
+            const void* row = nullptr;
         };
 
         struct ChapterTracks {
@@ -193,7 +193,7 @@ namespace ReplayTracks {
             std::map<uint32_t, std::vector<Sample<ItemRow>>> items;
             std::map<PropKey, std::vector<Sample<PropValues>>> props;
             std::vector<Sample<ReplayFile::Camera>> cameras;
-            std::vector<NpcUse> npc_uses;
+            std::vector<RowUse> uses;
         };
 
         // What the toolbox's world model holds of an agent while the stream is folded: its walk and its values, kept before its 32 as that model keeps them.
@@ -732,45 +732,56 @@ namespace ReplayTracks {
                 std::ranges::stable_sort(life.shown, {}, &Sample<Shown>::time_ms);
             }
             std::ranges::stable_sort(folded.cameras, {}, &Sample<ReplayFile::Camera>::time_ms);
-            // An agent holds the version of the row At gives it: its changed model's (174) or else its class's, from that version's sample to the next one's.
+            // An agent holds the version of the row At gives it, from that version's sample to the next one's: an NPC row by its changed model (174) or else its class, a gadget's class, an item's row.
             std::vector<Hold> holds;
+            const auto add_holds = [&holds](const auto& rows, const uint32_t number, const uint32_t from_ms, const uint32_t until_ms) {
+                const auto versions = rows.find(number);
+                for (size_t v = 0; versions != rows.end() && v < versions->second.size(); v++) {
+                    const auto from = std::max(from_ms, versions->second[v].time_ms);
+                    const auto to = std::min(until_ms, v + 1 < versions->second.size() ? versions->second[v + 1].time_ms : open_ended);
+                    if (from < to) {
+                        holds.push_back({from, 1, &versions->second[v].value});
+                        holds.push_back({to, -1, &versions->second[v].value});
+                    }
+                }
+            };
             for (const auto& life : folded.lives) {
                 auto numbers = life.models;
                 if (life.identity.kind == AgentKind::Npc) {
                     numbers.insert(numbers.begin(), Sample<uint32_t>{life.identity.born_ms, life.identity.number});
                 }
                 for (size_t i = 0; i < numbers.size(); i++) {
-                    const auto versions = folded.npcs.find(numbers[i].value);
-                    if (versions == folded.npcs.end()) {
-                        continue;
-                    }
-                    const auto until = i + 1 < numbers.size() ? numbers[i + 1].time_ms : life.identity.gone_ms;
-                    for (size_t v = 0; v < versions->second.size(); v++) {
-                        const auto from = std::max(numbers[i].time_ms, versions->second[v].time_ms);
-                        const auto to = std::min(until, v + 1 < versions->second.size() ? versions->second[v + 1].time_ms : open_ended);
-                        if (from < to) {
-                            holds.push_back({from, 1, &versions->second[v].value});
-                            holds.push_back({to, -1, &versions->second[v].value});
-                        }
-                    }
+                    add_holds(folded.npcs, numbers[i].value, numbers[i].time_ms, i + 1 < numbers.size() ? numbers[i + 1].time_ms : life.identity.gone_ms);
+                }
+                if (life.identity.kind == AgentKind::Gadget) {
+                    add_holds(folded.gadgets, life.identity.number, life.identity.born_ms, life.identity.gone_ms);
+                }
+                else if (life.identity.kind == AgentKind::Item) {
+                    add_holds(folded.items, life.identity.number, life.identity.born_ms, life.identity.gone_ms);
                 }
             }
             std::ranges::sort(holds, {}, [](const Hold& hold) {
                 return std::pair(hold.time_ms, hold.change);
             });
-            std::map<const NpcRow*, std::pair<int, int>> held;
+            std::map<const void*, std::pair<int, int>> held;
             for (const auto& hold : holds) {
                 auto& [now, most] = held[hold.row];
                 now += hold.change;
                 most = std::max(most, now);
             }
-            for (const auto& versions : folded.npcs | std::views::values) {
-                for (size_t v = 0; v < versions.size(); v++) {
-                    if (v + 1 == versions.size() || versions[v].time_ms < versions[v + 1].time_ms) {
-                        folded.npc_uses.push_back({&versions[v].value, static_cast<uint32_t>(held[&versions[v].value].second)});
+            const auto add_uses = [&folded, &held](const auto& rows, const auto kind) {
+                for (const auto& versions : rows | std::views::values) {
+                    for (size_t v = 0; v < versions.size(); v++) {
+                        if (v + 1 == versions.size() || versions[v].time_ms < versions[v + 1].time_ms) {
+                            folded.uses.push_back({.most_at_once = static_cast<uint32_t>(held[&versions[v].value].second)});
+                            folded.uses.back().*kind = &versions[v].value;
+                        }
                     }
                 }
-            }
+            };
+            add_uses(folded.npcs, &RowUse::npc);
+            add_uses(folded.gadgets, &RowUse::gadget);
+            add_uses(folded.items, &RowUse::item);
         }
         out.tracks = built;
         return true;
@@ -786,9 +797,9 @@ namespace ReplayTracks {
         return tracks->duration_ms;
     }
 
-    std::span<const NpcUse> Recording::NpcUses(const size_t chapter) const
+    std::span<const RowUse> Recording::RowUses(const size_t chapter) const
     {
-        return tracks->folded[chapter].npc_uses;
+        return tracks->folded[chapter].uses;
     }
 
     std::span<const Event> Recording::Events(const uint32_t from_ms, const uint32_t to_ms) const

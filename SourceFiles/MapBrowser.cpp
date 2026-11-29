@@ -239,6 +239,7 @@ void MapBrowser::Render()
     RenderShadows();
 
     // Render reflections if needed
+    ReplayViewer::BeforeMirror();
     RenderWaterReflection();
 
     // Clear the back buffer and depth stencil

@@ -17,10 +17,22 @@ namespace {
     std::optional<size_t> bodies_chapter;
 } // namespace
 
-// The client makes a composite row's model of the files message 87 lists; such a row's own model file holds its clips and no geometry.
-std::span<const uint32_t> ReplayViewer::BodyFiles(const ReplayTracks::NpcRow& row)
+ReplayViewer::RowBody ReplayViewer::BodyOf(const ReplayTracks::NpcRow* npc, const ReplayTracks::GadgetRow* gadget, const ReplayTracks::ItemRow* item)
 {
-    return row.flags & composite_row ? std::span<const uint32_t>(row.files) : std::span(&row.model_file, 1);
+    // The client makes a composite row's model of the files message 87 lists; such a row's own model file holds its clips and no geometry.
+    // The row's adjustment holds the model's scale in percent in its top byte; its colour bytes and the row's texture file are not applied yet.
+    if (npc) {
+        return {npc->flags & composite_row ? std::span<const uint32_t>(npc->files) : std::span(&npc->model_file, 1), static_cast<float>(npc->scale >> 24) / 100.f};
+    }
+    // A gadget's class names its model and the model's scale in percent.
+    if (gadget) {
+        return {std::span(&gadget->model_file, 1), static_cast<float>(gadget->scale) / 100.f};
+    }
+    // A stopgap: an item on the ground is its row's model as stored, at the stored size; how the client lays it is not read yet.
+    if (item) {
+        return {std::span(&item->model_file, 1), 1.f};
+    }
+    return {};
 }
 
 // A body file read as the base's model case reads a model (draw_dat_browser.cpp), without its model viewer, its animation state or its search of the archive for clips.
@@ -175,8 +187,8 @@ bool ReplayViewer::LoadChapterBodies(FileIndex& file_index, const bool map_loade
         // A chapter's bodies load with it, as many of each as its agents ever hold at once: no frame then depends on which were met before.
         const auto before = steady_clock::now();
         std::map<uint32_t, uint32_t> needed;
-        for (const auto& use : recording.NpcUses(state.chapter)) {
-            for (const auto file : BodyFiles(*use.row)) {
+        for (const auto& use : recording.RowUses(state.chapter)) {
+            for (const auto file : BodyOf(use.npc, use.gadget, use.item).files) {
                 needed[file] += use.most_at_once;
             }
         }
@@ -219,16 +231,15 @@ bool ReplayViewer::LoadChapterBodies(FileIndex& file_index, const bool map_loade
 bool ReplayViewer::Stand(const ReplayTracks::AgentState& agent, const float ground, FXMMATRIX stood)
 {
     const auto mesh_manager = renderer->GetMeshManager();
-    const auto files = show_bodies && agent.identity->kind == ReplayTracks::AgentKind::Npc && agent.npc ? BodyFiles(*agent.npc) : std::span<const uint32_t>{};
+    // A model changed by message 174 names an NPC row for an agent of any kind: only an NPC's is taken for its body.
+    const auto [files, scale] = show_bodies ? BodyOf(agent.identity->kind == ReplayTracks::AgentKind::Npc ? agent.npc : nullptr, agent.gadget, agent.item) : RowBody{};
     if (files.empty() || !std::ranges::all_of(files, [](const uint32_t file) {
             const auto loaded = bodies.find(file);
             return loaded != bodies.end() && !loaded->second.meshes.empty();
         })) {
         return false;
     }
-    // The row's adjustment holds the model's scale in percent in its top byte; its colour bytes and the row's texture file are not applied yet.
     // Stopgaps: the model's origin stands at the agent's place, its local +z is turned onto the facing as the map turns a prop, and each file of a composite is drawn so.
-    const auto scale = static_cast<float>(agent.npc->scale >> 24) / 100.f;
     for (const auto file : files) {
         auto& loaded = bodies[file];
         const auto& meshes = loaded.instances[loaded.used++];
@@ -242,4 +253,13 @@ bool ReplayViewer::Stand(const ReplayTracks::AgentState& agent, const float grou
         XMStoreFloat4x4(&standing.back().stood, stood);
     }
     return true;
+}
+
+void ReplayViewer::ShowBodies(const bool shown)
+{
+    for (const auto& stands : standing) {
+        for (const auto mesh : *stands.meshes) {
+            renderer->GetMeshManager()->SetMeshShouldRender(mesh, shown);
+        }
+    }
 }

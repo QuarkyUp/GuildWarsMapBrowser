@@ -20,6 +20,7 @@ namespace ReplayViewer {
     void Start();
     bool KeysAct();
     void Update(double wall_seconds, DATManager* dat_manager, FileIndex& file_index, MapRenderer* map_renderer, DX::DeviceResources* device_resources);
+    void BeforeMirror();
     void BeforeScene();
     void AfterScene();
     void DrawTimeBar();

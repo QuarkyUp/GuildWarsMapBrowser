@@ -19,6 +19,12 @@ namespace {
         int nose = -1;
     };
 
+    struct View {
+        XMFLOAT3 position{};
+        float pitch = 0.f;
+        float yaw = 0.f;
+    };
+
     constexpr XMFLOAT3 nose_size = {8.f, 8.f, 30.f};
     constexpr std::array speeds = {-4., -2., -1., -0.5, -0.25, 0.25, 0.5, 1., 2., 4.};
 
@@ -28,8 +34,19 @@ namespace {
     std::vector<int> absent_files;
     size_t absent_terrain_textures = 0;
     bool camera_pending = false;
+    std::optional<View> held_view;
     std::vector<Marker> markers;
     size_t markers_shown = 0;
+
+    // The base's shadow and reflection passes put the camera back from its pitch and yaw, a round that can move it each time: a view the viewer set is set again before each pass that draws from it.
+    void Aim()
+    {
+        if (held_view) {
+            ReplayViewer::renderer->GetCamera()->SetPosition(held_view->position.x, held_view->position.y, held_view->position.z);
+            ReplayViewer::renderer->GetCamera()->SetOrientation(held_view->pitch, held_view->yaw);
+            ReplayViewer::renderer->Update(0.);
+        }
+    }
 } // namespace
 
 // The recording's x and y lie on the map's ground plane and its z grows downward: the map's own space is (x, -z, y), y up.
@@ -47,7 +64,8 @@ float ReplayViewer::GroundAt(const Terrain* terrain, const float x, const float 
     return terrain->get_height_at(std::clamp(x, bounds.map_min_x, bounds.map_max_x), std::clamp(y, bounds.map_min_z, bounds.map_max_z));
 }
 
-// The base's shadow and reflection passes put the camera back from its pitch and yaw, which moves a direction they did not make: it is given one they keep.
+// The base's shadow and reflection passes put the camera back from its pitch and yaw, which moves a direction they did not make: it is given one they keep, where 8 rounds reach one.
+// A search to the end would wander off by pixels at some places (thousands of rounds), so the view is held as it is then.
 void ReplayViewer::Settle(Camera* camera)
 {
     auto pitch = 0.f, yaw = 0.f;
@@ -57,6 +75,7 @@ void ReplayViewer::Settle(Camera* camera)
         yaw = camera->GetYaw();
         camera->SetOrientation(pitch, yaw);
     } while ((camera->GetPitch() != pitch || camera->GetYaw() != yaw) && --tries);
+    held_view = View{camera->GetPosition3f(), camera->GetPitch(), camera->GetYaw()};
 }
 
 void ReplayViewer::Start()
@@ -246,9 +265,24 @@ void ReplayViewer::Update(const double wall_seconds, DATManager* dat_manager, Fi
         Settle(map_renderer->GetCamera());
         camera_pending = false;
     }
+    if (!windowless && !recorder_camera) {
+        held_view.reset();
+    }
     if (!loading) {
         our_part.Add(steady_clock::now() - frame_started);
         frame_counted = true;
+    }
+}
+
+void ReplayViewer::BeforeMirror()
+{
+    if (!active) {
+        return;
+    }
+    Aim();
+    // The water's mirror pass draws every mesh that is shown: a body is shown from here, as the map's props are; a marker is not.
+    if (mirror_bodies) {
+        ShowBodies(true);
     }
 }
 
@@ -257,11 +291,8 @@ void ReplayViewer::BeforeScene()
     if (!active) {
         return;
     }
-    for (const auto& stands : standing) {
-        for (const auto mesh : *stands.meshes) {
-            renderer->GetMeshManager()->SetMeshShouldRender(mesh, true);
-        }
-    }
+    Aim();
+    ShowBodies(true);
     if (!show_markers) {
         return;
     }
@@ -277,17 +308,13 @@ void ReplayViewer::AfterScene()
     if (!active) {
         return;
     }
-    // A marker or a body is in the main pass only: in the shadow map it would stay where it stood when the shadows were last drawn.
+    // A marker or a body is hidden again before the next frame's shadow pass: in the shadow map it would stay where it stood when the shadows were last drawn.
     for (size_t i = 0; i < markers_shown; i++) {
         renderer->GetMeshManager()->SetMeshShouldRender(markers[i].body, false);
         renderer->GetMeshManager()->SetMeshShouldRender(markers[i].nose, false);
     }
     markers_shown = 0;
-    for (const auto& stands : standing) {
-        for (const auto mesh : *stands.meshes) {
-            renderer->GetMeshManager()->SetMeshShouldRender(mesh, false);
-        }
-    }
+    ShowBodies(false);
     SceneDrawn();
 }
 

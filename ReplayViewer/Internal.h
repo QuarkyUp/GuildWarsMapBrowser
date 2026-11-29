@@ -61,6 +61,11 @@ namespace ReplayViewer {
         size_t used = 0;
     };
 
+    struct RowBody {
+        std::span<const uint32_t> files;
+        float scale = 1.f;
+    };
+
     struct Standing {
         const ReplayTracks::AgentState* agent = nullptr;
         uint32_t file = 0;
@@ -102,6 +107,7 @@ namespace ReplayViewer {
     inline bool show_markers = true;
     inline std::vector<Placed> placed;
     inline bool show_bodies = true;
+    inline bool mirror_bodies = true;
     inline std::vector<Standing> standing;
     inline uint32_t only_agent = 0;
     inline DATManager* archive = nullptr;
@@ -115,10 +121,11 @@ namespace ReplayViewer {
     float GroundAt(const Terrain* terrain, float x, float y);
     void Settle(Camera* camera);
 
-    std::span<const uint32_t> BodyFiles(const ReplayTracks::NpcRow& row);
+    RowBody BodyOf(const ReplayTracks::NpcRow* npc, const ReplayTracks::GadgetRow* gadget, const ReplayTracks::ItemRow* item);
     Body LoadBody(FileIndex& file_index, uint32_t file_id);
     bool LoadChapterBodies(FileIndex& file_index, bool map_loaded);
     bool Stand(const ReplayTracks::AgentState& agent, float ground, DirectX::FXMMATRIX stood);
+    void ShowBodies(bool shown);
 
     size_t ReadCommands(const std::filesystem::path& command_file, const std::filesystem::path& folder);
     void Log(const std::string& line);

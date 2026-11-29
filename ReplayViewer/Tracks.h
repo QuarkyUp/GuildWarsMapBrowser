@@ -32,11 +32,6 @@ namespace ReplayTracks {
         std::vector<uint32_t> files;
     };
 
-    struct NpcUse {
-        const NpcRow* row = nullptr;
-        uint32_t most_at_once = 0;
-    };
-
     struct GadgetRow {
         uint32_t gadget_class = 0;
         uint32_t model_file = 0;
@@ -48,6 +43,13 @@ namespace ReplayTracks {
         uint32_t item = 0;
         uint32_t model_file = 0;
         uint32_t type = 0;
+    };
+
+    struct RowUse {
+        const NpcRow* npc = nullptr;
+        const GadgetRow* gadget = nullptr;
+        const ItemRow* item = nullptr;
+        uint32_t most_at_once = 0;
     };
 
     struct Identity {
@@ -157,7 +159,7 @@ namespace ReplayTracks {
         [[nodiscard]] const std::vector<Chapter>& Chapters() const;
         [[nodiscard]] uint32_t DurationMs() const;
         [[nodiscard]] State At(uint32_t time_ms) const;
-        [[nodiscard]] std::span<const NpcUse> NpcUses(size_t chapter) const;
+        [[nodiscard]] std::span<const RowUse> RowUses(size_t chapter) const;
         [[nodiscard]] std::span<const Event> Events(uint32_t from_ms, uint32_t to_ms) const;
 
     private:
