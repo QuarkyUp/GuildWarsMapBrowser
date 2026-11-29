@@ -408,10 +408,7 @@ namespace ReplayTracks {
                             row.profession = message.U(6);
                             row.level = message.U(7);
                         }
-                        // The server sends a row again each time an agent of its kind comes: only a row that changed is a new version.
-                        if (versions.empty() || versions.back().value != row) {
-                            Push(versions, time_ms, std::move(row));
-                        }
+                        Push(versions, time_ms, std::move(row));
                         return;
                     }
                     case GadgetClassDefine:

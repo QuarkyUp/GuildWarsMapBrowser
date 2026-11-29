@@ -30,8 +30,6 @@ namespace ReplayTracks {
         uint32_t profession = 0;
         uint32_t level = 0;
         std::vector<uint32_t> files;
-
-        bool operator==(const NpcRow&) const = default;
     };
 
     struct NpcUse {
