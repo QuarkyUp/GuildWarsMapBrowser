@@ -176,6 +176,7 @@ namespace {
         std::map<std::pair<uint32_t, uint32_t>, size_t> heights_at;
         std::vector<size_t> first_keyframes(contents.chapters.size(), contents.keyframes.size());
         std::vector<bool> loaded(contents.chapters.size());
+        std::vector<uint32_t> row_times;
         Message message;
         size_t one_offs = 0;
         size_t cast_starts = 0;
@@ -193,6 +194,7 @@ namespace {
                 first_keyframes[c] = static_cast<size_t>(keyframe - contents.keyframes.begin());
                 if (!loaded[c]) {
                     start = keyframe->record_index;
+                    row_times.push_back(keyframe->time_ms);
                     for (const auto& record : keyframe->records) {
                         if (record.MessageId() == AgentCreate && ReplayState::Decode(contents.table, record.body, message)) {
                             births[message.U(0)].push_back(keyframe->time_ms);
@@ -203,6 +205,9 @@ namespace {
             for (auto i = start; i < end; i++) {
                 const auto& record = contents.records[i];
                 const auto id = record.MessageId();
+                if (id == AgentCreate || id == CharUpdateAgentModel || id == CharNpcProperties || id == CharNpcModel) {
+                    row_times.push_back(record.time_ms);
+                }
                 one_offs += id == CharNotifyDword || id == CharAgentAttrUpdateIntTarget || id == CharAgentAttrPlayEffect || id == CharAgentAttrUpdateFloatTarget || id == CharAgentProjectileLaunched;
                 if (id == AgentCreate && ReplayState::Decode(contents.table, record.body, message)) {
                     births[message.U(0)].push_back(record.time_ms);
@@ -606,6 +611,33 @@ namespace {
             compared_times, before_connect, compared_agents, apart, place_tolerance, most_apart, value_tolerance, most_health_apart, compared_effects, compared_props
         );
 
+        // The number of agents holding a row only grows when an agent is made, changes its model or a row is defined: the most is reached at one of those times.
+        std::map<const ReplayTracks::NpcRow*, uint32_t> most_holding;
+        for (const auto time_ms : row_times) {
+            std::map<const ReplayTracks::NpcRow*, uint32_t> holding;
+            for (const auto& agent : recording.At(time_ms).agents) {
+                if (agent.npc) {
+                    most_holding[agent.npc] = std::max(most_holding[agent.npc], ++holding[agent.npc]);
+                }
+            }
+        }
+        size_t row_versions = 0;
+        size_t rows_held = 0;
+        for (size_t c = 0; c < chapters.size(); c++) {
+            for (const auto& use : recording.NpcUses(c)) {
+                row_versions++;
+                rows_held += use.most_at_once > 0;
+                const auto seen = most_holding.extract(use.row);
+                const auto most = seen ? seen.mapped() : 0;
+                Check(most == use.most_at_once, std::format("chapter {}: NPC row {} is held by {} agents at most, its use says {}", c + 1, use.row->npc, most, use.most_at_once));
+            }
+        }
+        Check(most_holding.empty(), std::format("{} NPC rows held by an agent are in no chapter's uses", most_holding.size()));
+        printf(
+            "NPC rows: %zu versions in %zu chapters, %zu held by an agent at some time; each one's most agents at once is the most found at the %zu times an agent is made, changes its model or a row is defined\n", row_versions, chapters.size(), rows_held,
+            row_times.size()
+        );
+
         for (auto i = 0; i < 200 && duration_ms; i++) {
             asked.push_back(random() % (duration_ms + 1));
         }
@@ -911,6 +943,11 @@ namespace {
             "a gadget's class and an item's row"
         );
         Check(agent_at(11, 1800) && agent_at(11, 1800)->npc && agent_at(11, 1800)->npc->model_file == 211 && agent_at(11, 1700)->npc->model_file == 111, "an agent's model changed by the stream");
+        const auto uses = recording.NpcUses(0);
+        Check(
+            uses.size() == 2 && uses[0].row == npc->npc && uses[0].most_at_once == 2 && uses[1].row->npc == 8 && uses[1].row == agent_at(11, 1800)->npc && uses[1].most_at_once == 1 && recording.NpcUses(1).empty(),
+            "a chapter's NPC rows: each version that held, with the most agents holding it at once"
+        );
         Check(is_at(10, 90, 0.f, 0.f, 0, false) && is_at(10, 1000, 60.f, 80.f, 0, true) && is_at(10, 1050, 63.f, 84.f, 0, true) && is_at(10, 2000, 90.f, 120.f, 0, true), "a walk by its order, between two ticks, and at a new speed");
         Check(is_at(14, 40, 5.f, 500.f, 0, true) && is_at(14, 100, 10.f, 500.f, 3, true) && is_at(14, 200, 15.f, 500.f, 3, true) && is_at(14, 2000, 100.f, 500.f, 4, false), "an agent made mid-walk: its detour, then its order's point, then standing");
         Check(is_at(11, 1000, 1080.f, 100.f, 5, true) && is_at(11, 1100, 1100.f, 100.f, 6, false), "a walk from a motion sample, by its leg then its order");

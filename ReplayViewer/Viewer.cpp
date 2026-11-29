@@ -9,6 +9,7 @@
 #include "draw_dat_browser.h"
 
 #include <DirectXTex.h>
+#include <Psapi.h>
 #include <shellapi.h>
 #include <wincodec.h>
 
@@ -56,6 +57,34 @@ namespace {
         XMFLOAT3 centre{};
     };
 
+    struct Body {
+        std::string result;
+        bool other_format = false;
+        std::vector<Mesh> meshes;
+        std::vector<PerObjectCB> looks;
+        std::vector<std::vector<int>> textures;
+        PixelShaderType shader = PixelShaderType::OldModel;
+        XMFLOAT3 least{};
+        XMFLOAT3 most{};
+        size_t vertices = 0;
+        size_t triangles = 0;
+        size_t textures_named = 0;
+        size_t textures_loaded = 0;
+        double seconds = 0.;
+        std::vector<std::vector<int>> instances;
+        size_t used = 0;
+    };
+
+    struct Standing {
+        const ReplayTracks::AgentState* agent = nullptr;
+        uint32_t file = 0;
+        const Body* body = nullptr;
+        const std::vector<int>* meshes = nullptr;
+        XMFLOAT4X4 stood{};
+        float ground = 0.f;
+        float scale = 1.f;
+    };
+
     struct WindowSettings {
         int width = 0;
         int height = 0;
@@ -84,6 +113,9 @@ namespace {
         {{28.f, 28.f, 28.f}, {1.f, 0.f, 1.f, 1.f}},
     }};
     constexpr XMFLOAT3 nose_size = {8.f, 8.f, 30.f};
+    constexpr uint32_t composite_row = 0x4;
+    // Bodies are added through the map's own call for its props, under keys no prop's index reaches.
+    constexpr uint32_t body_prop_key = 0x80000000;
     constexpr std::array speeds = {-4., -2., -1., -0.5, -0.25, 0.25, 0.5, 1., 2., 4.};
 
     std::wstring archive_path;
@@ -102,6 +134,11 @@ namespace {
     std::vector<Marker> markers;
     std::vector<Placed> placed;
     size_t markers_shown = 0;
+    bool show_bodies = true;
+    std::map<uint32_t, Body> bodies;
+    std::optional<size_t> bodies_chapter;
+    std::vector<Standing> standing;
+    DATManager* archive = nullptr;
     MapRenderer* renderer = nullptr;
     DX::DeviceResources* device = nullptr;
 
@@ -114,6 +151,7 @@ namespace {
     double step_seconds = 0.;
     std::filesystem::path pending_shot;
     std::filesystem::path pending_places;
+    std::filesystem::path pending_standing;
     WindowSettings saved_window;
     steady_clock::time_point frame_started;
     bool frame_counted = false;
@@ -145,6 +183,145 @@ namespace {
         }
         const auto& bounds = terrain->m_bounds;
         return terrain->get_height_at(std::clamp(x, bounds.map_min_x, bounds.map_max_x), std::clamp(y, bounds.map_min_z, bounds.map_max_z));
+    }
+
+    // The client makes a composite row's model of the files message 87 lists; such a row's own model file holds its clips and no geometry.
+    std::span<const uint32_t> BodyFiles(const ReplayTracks::NpcRow& row)
+    {
+        return row.flags & composite_row ? std::span<const uint32_t>(row.files) : std::span(&row.model_file, 1);
+    }
+
+    // A body file read as the base's model case reads a model (draw_dat_browser.cpp), without its model viewer, its animation state or its search of the archive for clips.
+    Body LoadBody(ReplayViewer::FileIndex& file_index, const uint32_t file_id)
+    {
+        Body body;
+        const auto started = steady_clock::now();
+        const ReplayViewer::NamedFiles named(archive, file_index);
+        const auto found = named.find(static_cast<int>(file_id));
+        if (found == named.end()) {
+            body.result = "absent";
+            return body;
+        }
+        const auto index = found->second.at(0);
+        if (archive->get_MFT()[index].type != FFNA_Type2) {
+            body.result = "not-a-model-file";
+            return body;
+        }
+        const auto texture_manager = renderer->GetTextureManager();
+        const auto build = [&](auto& file, const bool textures_available) {
+            if (!file.parsed_correctly) {
+                body.result = "refused-by-the-parser";
+                return;
+            }
+            const auto& geometry = file.geometry_chunk;
+            std::vector<std::pair<uint32_t, Mesh>> ordered;
+            for (size_t i = 0; i < geometry.models.size(); i++) {
+                const auto& model = geometry.models[i];
+                AMAT_file material;
+                if constexpr (requires { file.AMAT_filenames_chunk; }) {
+                    if (const auto& materials = file.AMAT_filenames_chunk.texture_filenames; !materials.empty() && !geometry.uts1.empty()) {
+                        const auto groups = geometry.tex_and_vertex_shader_struct.uts0.size();
+                        const auto group = geometry.uts1[(groups ? model.unknown % groups : model.unknown) % geometry.uts1.size()];
+                        const auto& material_name = materials[((group.some_flags0 >> 8) & 0xFF) % materials.size()];
+                        if (const auto material_file = named.find(decode_filename(material_name.id0, material_name.id1)); material_file != named.end()) {
+                            material = archive->parse_amat_file(material_file->second.at(0));
+                        }
+                    }
+                }
+                auto mesh = file.GetMesh(static_cast<int>(i), material);
+                mesh.center = {(model.maxX - model.minX) / 2.f, (model.maxY - model.minY) / 2.f, (model.maxZ - model.minZ) / 2.f};
+                if (!mesh.indices.empty() && mesh.indices.size() % 3 == 0) {
+                    ordered.emplace_back(material.GRMT_chunk.sort_order, std::move(mesh));
+                }
+            }
+            std::ranges::stable_sort(ordered, {}, &std::pair<uint32_t, Mesh>::first);
+            if (ordered.empty()) {
+                body.result = "no-geometry";
+                return;
+            }
+            // A texture the archive lacks keeps its place in the model's list, so that the others stay the ones each mesh names.
+            std::vector<int> texture_ids;
+            std::vector<TextureType> texture_types;
+            if (textures_available) {
+                const auto& names = file.texture_filenames_chunk.texture_filenames;
+                texture_ids.assign(names.size(), -1);
+                texture_types.resize(names.size());
+                body.textures_named = names.size();
+                for (size_t j = 0; j < names.size(); j++) {
+                    const auto texture_file = decode_filename(names[j].id0, names[j].id1);
+                    const auto texture = named.find(texture_file);
+                    if (texture == named.end()) {
+                        continue;
+                    }
+                    DatTexture decoded;
+                    texture_ids[j] = texture_manager->GetTextureIdByHash(texture_file);
+                    if (archive->get_MFT()[texture->second.at(0)].type == DDS) {
+                        const auto dds = archive->parse_dds_file(texture->second.at(0));
+                        texture_manager->CreateTextureFromDDSInMemory(dds.data(), dds.size(), &texture_ids[j], &decoded.width, &decoded.height, decoded.rgba_data, texture_file);
+                        decoded.texture_type = DDSt;
+                    }
+                    else {
+                        decoded = archive->parse_ffna_texture_file(texture->second.at(0));
+                        if (texture_ids[j] < 0 && decoded.width > 0 && decoded.height > 0 && !decoded.rgba_data.empty()) {
+                            texture_manager->CreateTextureFromRGBA(decoded.width, decoded.height, decoded.rgba_data.data(), &texture_ids[j], texture_file);
+                        }
+                    }
+                    texture_types[j] = decoded.texture_type;
+                    body.textures_loaded += texture_ids[j] >= 0;
+                }
+            }
+            body.least = {FLT_MAX, FLT_MAX, FLT_MAX};
+            body.most = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+            for (auto& mesh : ordered | std::views::values) {
+                PerObjectCB look;
+                std::vector<int> mesh_textures;
+                std::vector<uint8_t> pairs_uv;
+                std::vector<uint8_t> pairs_blend;
+                std::vector<TextureType> pairs_type;
+                for (size_t j = 0; mesh.uv_coord_indices.size() == mesh.tex_indices.size() && j < mesh.tex_indices.size(); j++) {
+                    if (const auto named_texture = mesh.tex_indices[j]; named_texture < texture_ids.size() && texture_ids[named_texture] >= 0) {
+                        mesh_textures.push_back(texture_ids[named_texture]);
+                        pairs_uv.push_back(mesh.uv_coord_indices[j]);
+                        pairs_blend.push_back(j < mesh.blend_flags.size() ? mesh.blend_flags[j] : uint8_t{0});
+                        pairs_type.push_back(texture_types[named_texture]);
+                    }
+                }
+                if (mesh_textures.size() < MAX_NUM_TEX_INDICES) {
+                    look.num_uv_texture_pairs = static_cast<uint32_t>(mesh_textures.size());
+                    for (size_t j = 0; j < mesh_textures.size(); j++) {
+                        look.uv_indices[j / 4][j % 4] = pairs_uv[j];
+                        look.texture_indices[j / 4][j % 4] = static_cast<uint32_t>(j);
+                        look.blend_flags[j / 4][j % 4] = pairs_blend[j];
+                        look.texture_types[j / 4][j % 4] = static_cast<uint32_t>(pairs_type[j]);
+                    }
+                }
+                else {
+                    mesh_textures.clear();
+                }
+                for (const auto& vertex : mesh.vertices) {
+                    XMStoreFloat3(&body.least, XMVectorMin(XMLoadFloat3(&body.least), XMLoadFloat3(&vertex.position)));
+                    XMStoreFloat3(&body.most, XMVectorMax(XMLoadFloat3(&body.most), XMLoadFloat3(&vertex.position)));
+                }
+                body.vertices += mesh.vertices.size();
+                body.triangles += mesh.indices.size() / 3;
+                body.looks.push_back(look);
+                body.textures.push_back(std::move(mesh_textures));
+                body.meshes.push_back(std::move(mesh));
+            }
+            body.shader = geometry.unknown_tex_stuff1.empty() ? PixelShaderType::OldModel : PixelShaderType::NewModel;
+            body.result = "loaded";
+        };
+        body.other_format = archive->is_other_model_format(index);
+        if (body.other_format) {
+            auto file = archive->parse_ffna_model_file_other(index);
+            build(file, file.has_inline_textures || file.textures_parsed_correctly);
+        }
+        else {
+            auto file = archive->parse_ffna_model_file(index);
+            build(file, file.textures_parsed_correctly);
+        }
+        body.seconds = std::chrono::duration<double>(steady_clock::now() - started).count();
+        return body;
     }
 
     // The base's shadow and reflection passes put the camera back from its pitch and yaw, which moves a direction they did not make: it is given one they keep.
@@ -217,11 +394,17 @@ namespace {
                 in >> word;
                 show_markers = word == "on";
             }
+            else if (verb == "bodies") {
+                in >> word;
+                show_bodies = word == "on";
+            }
             else if (verb == "props") {
                 in >> word;
                 for (const auto& [model, meshes] : renderer->GetPropsMeshIds()) {
                     for (const auto mesh : meshes) {
-                        renderer->SetMeshShouldRender(mesh, word == "on");
+                        if (!(model & body_prop_key)) {
+                            renderer->SetMeshShouldRender(mesh, word == "on");
+                        }
                     }
                 }
             }
@@ -254,6 +437,45 @@ namespace {
                 pending_places = output_folder / word;
                 return 0.;
             }
+            else if (verb == "standing") {
+                in >> word;
+                pending_standing = output_folder / word;
+                return 0.;
+            }
+            else if (verb == "rows") {
+                in >> word;
+                std::ofstream out(output_folder / word);
+                std::map<uint32_t, Body> read;
+                const auto in_archive = [&file_index](const uint32_t file) {
+                    return file_index.contains(static_cast<int>(file)) ? "found" : "absent";
+                };
+                for (size_t c = 0; c < recording.Chapters().size(); c++) {
+                    for (const auto& use : recording.NpcUses(c)) {
+                        const auto& row = *use.row;
+                        out << std::format(
+                            "row {} {} model {} {} texture {} {} adjustment {:#010x} appearance {:#x} flags {:#x} profession {} level {} most {} files {}", c + 1, row.npc, row.model_file, in_archive(row.model_file), row.texture_file,
+                            row.texture_file ? in_archive(row.texture_file) : "none", row.scale, row.appearance, row.flags, row.profession, row.level, use.most_at_once, row.files.size()
+                        );
+                        for (const auto file : row.files) {
+                            out << std::format(" {}", file);
+                        }
+                        out << "\n";
+                        for (const auto file : BodyFiles(row)) {
+                            const auto& body = read.contains(file) ? read[file] : read[file] = LoadBody(file_index, file);
+                            out << std::format(
+                                "body {} {} {} {} {} meshes {} vertices {} triangles {} textures {} {} box {} {} {} {} {} {} seconds {:.4f}\n", c + 1, row.npc, file, body.result, body.other_format ? "BB8" : "FA0", body.meshes.size(), body.vertices,
+                                body.triangles, body.textures_loaded, body.textures_named, body.least.x, body.least.y, body.least.z, body.most.x, body.most.y, body.most.z, body.seconds
+                            );
+                        }
+                    }
+                }
+                Log(std::format("rows {}: {} body files read", word, read.size()));
+            }
+            else if (verb == "memory") {
+                PROCESS_MEMORY_COUNTERS_EX counters{};
+                GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters));
+                Log(std::format("memory: {:.1f} MB private, {:.1f} MB working set", static_cast<double>(counters.PrivateUsage) / 1e6, static_cast<double>(counters.WorkingSetSize) / 1e6));
+            }
             else if (verb == "heights") {
                 in >> word;
                 ReplayFile::Contents contents;
@@ -283,7 +505,7 @@ namespace {
                     return frames_counted ? std::chrono::duration<double, std::micro>(cost.total).count() / frames_counted : 0.;
                 };
                 Log(std::format(
-                    "cost over {} frames with no load: the state and the markers {:.1f} us a frame (most {:.1f}); from the frame's update to its scene drawn {:.1f} us (most {:.1f})", frames_counted, mean_us(our_part),
+                    "cost over {} frames with no load: the state, the markers and the bodies {:.1f} us a frame (most {:.1f}); from the frame's update to its scene drawn {:.1f} us (most {:.1f})", frames_counted, mean_us(our_part),
                     std::chrono::duration<double, std::micro>(our_part.most).count(), mean_us(whole_frame), std::chrono::duration<double, std::micro>(whole_frame.most).count()
                 ));
                 our_part = whole_frame = {};
@@ -401,6 +623,7 @@ void ReplayViewer::Update(const double wall_seconds, DATManager* dat_manager, Fi
     if (!active) {
         return;
     }
+    archive = dat_manager;
     renderer = map_renderer;
     device = device_resources;
     frame_counted = false;
@@ -469,6 +692,59 @@ void ReplayViewer::Update(const double wall_seconds, DATManager* dat_manager, Fi
     map_renderer->SetTimeGiven(replay_clock.time_ms / 1000.);
 
     const auto mesh_manager = map_renderer->GetMeshManager();
+    standing.clear();
+    if (bodies_chapter && (loading || bodies_chapter != state.chapter)) {
+        for (const auto& [file, body] : bodies) {
+            for (const auto mesh : body.instances | std::views::join) {
+                mesh_manager->RemoveMesh(mesh);
+            }
+            map_renderer->GetPropsMeshIds().erase(body_prop_key | file);
+        }
+        bodies.clear();
+        bodies_chapter.reset();
+    }
+    if (show_bodies && !bodies_chapter) {
+        // A chapter's bodies load with it, as many of each as its agents ever hold at once: no frame then depends on which were met before.
+        const auto before = steady_clock::now();
+        std::map<uint32_t, uint32_t> needed;
+        for (const auto& use : recording.NpcUses(state.chapter)) {
+            for (const auto file : BodyFiles(*use.row)) {
+                needed[file] += use.most_at_once;
+            }
+        }
+        size_t instances = 0;
+        std::map<std::string, size_t> results;
+        for (const auto& [file, count] : needed) {
+            if (!count) {
+                continue;
+            }
+            auto& body = bodies[file] = LoadBody(file_index, file);
+            results[body.result]++;
+            for (uint32_t n = 0; n < count && !body.meshes.empty(); n++) {
+                auto instance_looks = body.looks;
+                body.instances.push_back(map_renderer->AddProp(body.meshes, instance_looks, body_prop_key | file, body.shader));
+                for (size_t i = 0; i < body.meshes.size(); i++) {
+                    mesh_manager->SetTexturesForMesh(body.instances.back()[i], map_renderer->GetTextureManager()->GetTextures(body.textures[i]), 3);
+                    mesh_manager->SetMeshShouldRender(body.instances.back()[i], false);
+                }
+                instances++;
+            }
+        }
+        bodies_chapter = state.chapter;
+        clock_held = true;
+        if (windowless) {
+            std::string by_result;
+            for (const auto& [result, count] : results) {
+                by_result += std::format(" {} {}", count, result);
+            }
+            Log(std::format(
+                "bodies of chapter {} at {} ms: {:.2f} s, {} files named by rows an agent holds:{}; {} instances", state.chapter + 1, state.time_ms, std::chrono::duration<double>(steady_clock::now() - before).count(), bodies.size(), by_result, instances
+            ));
+        }
+    }
+    for (auto& body : bodies | std::views::values) {
+        body.used = 0;
+    }
     placed.clear();
     for (const auto& agent : state.agents) {
         if (agent.drawn && !*agent.drawn) {
@@ -483,6 +759,27 @@ void ReplayViewer::Update(const double wall_seconds, DATManager* dat_manager, Fi
         const auto ground = agent.z ? -*agent.z : GroundAt(map_renderer->GetTerrain(), agent.x, agent.y);
         // A facing r looks along (cos r, sin r) on the ground plane, and a turn about the map's up axis carries the marker's front (0, 0, 1) to (sin, 0, cos).
         const auto stood = XMMatrixRotationY(XM_PIDIV2 - agent.rotation.value_or(0.f)) * XMMatrixTranslation(agent.x, ground, agent.y);
+        const auto files = show_bodies && agent.identity->kind == ReplayTracks::AgentKind::Npc && agent.npc ? BodyFiles(*agent.npc) : std::span<const uint32_t>{};
+        if (!files.empty() && std::ranges::all_of(files, [](const uint32_t file) {
+                const auto loaded = bodies.find(file);
+                return loaded != bodies.end() && !loaded->second.meshes.empty();
+            })) {
+            // The row's adjustment holds the model's scale in percent in its top byte. Stopgaps: the model's origin stands at the agent's place, and its local +z is turned onto the facing as the map turns a prop.
+            const auto scale = static_cast<float>(agent.npc->scale >> 24) / 100.f;
+            for (const auto file : files) {
+                auto& loaded = bodies[file];
+                const auto& meshes = loaded.instances[loaded.used++];
+                for (size_t i = 0; i < meshes.size(); i++) {
+                    auto look_placed = loaded.looks[i];
+                    look_placed.object_id = static_cast<uint32_t>(meshes[i]);
+                    XMStoreFloat4x4(&look_placed.world, XMMatrixScaling(scale, scale, scale) * stood);
+                    mesh_manager->UpdateMeshPerObjectData(meshes[i], look_placed);
+                }
+                standing.push_back({&agent, file, &loaded, &meshes, {}, ground, scale});
+                XMStoreFloat4x4(&standing.back().stood, stood);
+            }
+            continue;
+        }
         PerObjectCB body;
         body.object_color = look.colour;
         XMStoreFloat4x4(&body.world, XMMatrixScaling(look.size.x, look.size.y, look.size.z) * XMMatrixTranslation(0.f, look.size.y / 2.f, 0.f) * stood);
@@ -507,7 +804,15 @@ void ReplayViewer::Update(const double wall_seconds, DATManager* dat_manager, Fi
 
 void ReplayViewer::BeforeScene()
 {
-    if (!active || !show_markers) {
+    if (!active) {
+        return;
+    }
+    for (const auto& stands : standing) {
+        for (const auto mesh : *stands.meshes) {
+            renderer->GetMeshManager()->SetMeshShouldRender(mesh, true);
+        }
+    }
+    if (!show_markers) {
         return;
     }
     markers_shown = placed.size();
@@ -522,12 +827,17 @@ void ReplayViewer::AfterScene()
     if (!active) {
         return;
     }
-    // A marker is in the main pass only: in the shadow map it would stay where it stood when the shadows were last drawn.
+    // A marker or a body is in the main pass only: in the shadow map it would stay where it stood when the shadows were last drawn.
     for (size_t i = 0; i < markers_shown; i++) {
         renderer->GetMeshManager()->SetMeshShouldRender(markers[i].body, false);
         renderer->GetMeshManager()->SetMeshShouldRender(markers[i].nose, false);
     }
     markers_shown = 0;
+    for (const auto& stands : standing) {
+        for (const auto mesh : *stands.meshes) {
+            renderer->GetMeshManager()->SetMeshShouldRender(mesh, false);
+        }
+    }
     if (frame_counted) {
         whole_frame.Add(steady_clock::now() - frame_started);
         frames_counted++;
@@ -538,8 +848,95 @@ void ReplayViewer::AfterScene()
         if (SUCCEEDED(result)) {
             result = SaveToWICFile(*image.GetImage(0, 0, 0), WIC_FLAGS_FORCE_SRGB, GetWICCodec(WIC_CODEC_PNG), pending_shot.c_str(), &GUID_WICPixelFormat24bppBGR);
         }
-        Log(std::format("shot {}: result {:#x}, clock {} ms, {} markers of {} agents", pending_shot.filename().string(), static_cast<uint32_t>(result), replay_clock.time_ms, show_markers ? placed.size() : 0, state.agents.size()));
+        Log(std::format(
+            "shot {}: result {:#x}, clock {} ms, {} markers and {} bodies of {} agents", pending_shot.filename().string(), static_cast<uint32_t>(result), replay_clock.time_ms, show_markers ? placed.size() : 0, standing.size(), state.agents.size()
+        ));
         pending_shot.clear();
+    }
+    if (!pending_standing.empty()) {
+        const auto camera = renderer->GetCamera();
+        const auto size = device->GetOutputSize();
+        const auto width = static_cast<float>(size.right - size.left);
+        const auto height = static_cast<float>(size.bottom - size.top);
+        const auto view_projection = camera->GetView() * camera->GetProj();
+        const auto eye = camera->GetPosition3f();
+        ScratchImage picked;
+        const auto result = CaptureTexture(device->GetD3DDevice(), device->GetD3DDeviceContext(), device->GetPickingRenderTarget(), picked);
+        std::ofstream out(pending_standing);
+        out << std::format(
+            "clock {} picture {} {} camera {} {} {} picking {:#x} npcs {}\n", replay_clock.time_ms, width, height, eye.x, eye.y, eye.z, static_cast<uint32_t>(result), std::ranges::count_if(state.agents, [](const ReplayTracks::AgentState& agent) {
+                return agent.identity->kind == ReplayTracks::AgentKind::Npc && !(agent.drawn && !*agent.drawn);
+            })
+        );
+        if (SUCCEEDED(result)) {
+            const auto& image = *picked.GetImage(0, 0, 0);
+            const auto id_at = [&image](const size_t x, const size_t y) {
+                const auto pixel = image.pixels + y * image.rowPitch + x * 4;
+                return static_cast<int>(pixel[0] << 16 | pixel[1] << 8 | pixel[2]);
+            };
+            std::unordered_map<int, size_t> owners;
+            for (size_t s = 0; s < standing.size(); s++) {
+                for (const auto mesh : *standing[s].meshes) {
+                    owners[mesh] = s;
+                }
+            }
+            std::unordered_set<int> props;
+            for (const auto& [model, meshes] : renderer->GetPropsMeshIds()) {
+                if (!(model & body_prop_key)) {
+                    props.insert(meshes.begin(), meshes.end());
+                }
+            }
+            std::vector<size_t> anywhere(standing.size());
+            for (size_t y = 0; y < image.height; y++) {
+                for (size_t x = 0; x < image.width; x++) {
+                    if (const auto owner = owners.find(id_at(x, y)); owner != owners.end()) {
+                        anywhere[owner->second]++;
+                    }
+                }
+            }
+            for (size_t s = 0; s < standing.size(); s++) {
+                const auto& stands = standing[s];
+                const auto& box = looks[static_cast<size_t>(ReplayTracks::AgentKind::Npc)].size;
+                auto left = FLT_MAX, top = FLT_MAX, right = -FLT_MAX, bottom = -FLT_MAX, nearest = FLT_MAX;
+                for (auto corner = 0; corner < 8; corner++) {
+                    const auto clip = XMVector3Transform(XMVectorSet(corner & 1 ? box.x / 2.f : -box.x / 2.f, corner & 2 ? box.y : 0.f, corner & 4 ? box.z / 2.f : -box.z / 2.f, 0.f), XMLoadFloat4x4(&stands.stood) * view_projection);
+                    const auto depth = XMVectorGetW(clip);
+                    nearest = std::min(nearest, depth);
+                    left = std::min(left, (XMVectorGetX(clip) / depth + 1.f) / 2.f * width);
+                    right = std::max(right, (XMVectorGetX(clip) / depth + 1.f) / 2.f * width);
+                    top = std::min(top, (1.f - XMVectorGetY(clip) / depth) / 2.f * height);
+                    bottom = std::max(bottom, (1.f - XMVectorGetY(clip) / depth) / 2.f * height);
+                }
+                size_t own = 0, of_bodies = 0, of_props = 0, of_terrain = 0, of_rest = 0, in_box = 0;
+                if (nearest > 0.f && right >= 0.f && left < width && bottom >= 0.f && top < height) {
+                    for (auto y = static_cast<size_t>(std::max(top, 0.f)); y <= static_cast<size_t>(std::min(bottom, height - 1.f)); y++) {
+                        for (auto x = static_cast<size_t>(std::max(left, 0.f)); x <= static_cast<size_t>(std::min(right, width - 1.f)); x++) {
+                            const auto id = id_at(x, y);
+                            const auto owner = owners.find(id);
+                            in_box++;
+                            own += owner != owners.end() && owner->second == s;
+                            of_bodies += owner != owners.end() && standing[owner->second].agent != stands.agent;
+                            of_props += props.contains(id);
+                            of_terrain += id == renderer->GetTerrainMeshId();
+                        }
+                    }
+                    of_rest = in_box - own - of_bodies - of_props - of_terrain;
+                }
+                const XMFLOAT3 centre = {stands.stood._41, stands.ground + box.y / 2.f, stands.stood._43};
+                auto ground_between = false;
+                for (auto i = 1; i < 256 && !ground_between; i++) {
+                    const auto point = XMVectorLerp(XMLoadFloat3(&eye), XMLoadFloat3(&centre), static_cast<float>(i) / 256.f);
+                    ground_between = XMVectorGetY(point) < GroundAt(renderer->GetTerrain(), XMVectorGetX(point), XMVectorGetZ(point));
+                }
+                out << std::format(
+                    "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n", stands.agent->identity->agent, stands.agent->npc->npc, stands.file, stands.agent->x, stands.agent->y, stands.ground, stands.agent->z.has_value(),
+                    stands.agent->rotation ? std::format("{}", *stands.agent->rotation) : "none", stands.scale, stands.ground + stands.scale * stands.body->least.y, stands.ground + stands.scale * stands.body->most.y, nearest, left, top, right, bottom,
+                    in_box, own, of_bodies, of_props, of_terrain, of_rest, anywhere[s], ground_between
+                );
+            }
+        }
+        Log(std::format("standing {}: {} bodies", pending_standing.filename().string(), standing.size()));
+        pending_standing.clear();
     }
     if (!pending_places.empty()) {
         const auto camera = renderer->GetCamera();
@@ -611,12 +1008,14 @@ void ReplayViewer::DrawTimeBar()
     ImGui::SameLine();
     ImGui::Checkbox("Markers", &show_markers);
     ImGui::SameLine();
+    ImGui::Checkbox("Bodies", &show_bodies);
+    ImGui::SameLine();
     ImGui::TextUnformatted(
         std::format("chapter {} of {}: map {}, file {}, {} agents{}", state.chapter + 1, recording.Chapters().size(), recording.Chapters()[state.chapter].map_id, shown_map_file.value_or(0), state.agents.size(), state.loading ? ", loading" : "").c_str()
     );
     if (!absent_files.empty()) {
         ImGui::SameLine();
-        ImGui::TextColored({1.f, 0.8f, 0.2f, 1.f}, "%zu files of this map are not in the archive", absent_files.size());
+        ImGui::TextColored({1.f, 0.8f, 0.2f, 1.f}, "%zu files of this chapter are not in the archive", absent_files.size());
     }
     ImGui::SetNextItemWidth(-1.f);
     const auto start_ms = 0.;
