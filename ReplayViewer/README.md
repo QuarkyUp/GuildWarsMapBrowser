@@ -12,9 +12,10 @@ The rest of the repository is Jonathan Bjørn Greve's Guild Wars Map Browser
     Release\GuildWarsMapBrowser.exe --replay <path to Gw.dat> <recording.gwrec>
 
 Started so, the program is the replay viewer: it loads the map the recording names (found by its file id in the
-archive's own table: the archive is not scanned), draws a marker for each agent, and shows a time bar instead of
-the browser's panels. Started without `--replay` it is the map browser, unchanged. The game may run beside it:
-the archive is opened shared, and the picture is drawn whether or not the window is in front.
+archive's own table: the archive is not scanned), draws each NPC's own body and a marker for every other agent,
+and shows a time bar instead of the browser's panels. Started without `--replay` it is the map browser,
+unchanged. The game may run beside it: the archive is opened shared, and the picture is drawn whether or not the
+window is in front.
 
 - The time bar: play and pause (Space), the speed (x 0.25 to x 4, and the same backward; Up and Down step
   through them), the time, a bar to scrub on which each chapter's start is a white line and its load a yellow
@@ -25,13 +26,24 @@ the archive is opened shared, and the picture is drawn whether or not the window
 - The camera is the map browser's free one (W A S D Q E, the right mouse button held to look; the keys act only
   while the window is in front), first placed where the recorder's camera was. "Recorder's camera" follows the
   camera the recording holds (its position and its target; the recorded field of view is not applied yet).
+- An NPC stands as its own body: the model file its row in the recording names (the files of message 87 for a
+  row whose model is a composite, the row's model file else), found by its file id, read by the map browser's
+  own parsers and drawn as stored, with no clip yet: at the agent's place, at its recorded height (else on the
+  map's ground), turned to its facing, at the row's scale. A chapter's bodies load with its map, and the clock
+  waits meanwhile. "Bodies" on the time bar switches back to a box for every agent.
 - A marker is a box by kind: an NPC orange, a player blue, a gadget green, an item yellow, anything else
   magenta, with a white bar on the side it faces when the recording knows its facing. It stands at the recorded
-  height when the state holds one, else on the map's ground.
+  height when the state holds one, else on the map's ground. Players, gadgets and items are boxes, and so is an
+  NPC whose body file the archive lacks or the parser refuses.
+- Stopgaps, until the game client's own rules are read: a body's origin stands at its agent's place and its
+  local +z axis is turned onto the facing, as the map places a prop; the files of a composite are each drawn so;
+  the row's texture file and its colour adjustment are not applied. A body is lit, shadowed and fogged as the
+  map's props are, casts no shadow and is not mirrored in the water.
 - A file the map names that the archive lacks is counted and said on the time bar; a missing terrain texture or
   prop leaves its slot empty and the others stay as they are.
 
-Not drawn yet: the bodies themselves (models, clips), effects, projectiles, names, sound.
+Not drawn yet: clips (a body stands in its stored pose and slides as it walks), weapons, players', gadgets' and
+items' bodies, effects, projectiles, names, sound.
 
 ## Drawing frames with no window
 
@@ -46,12 +58,15 @@ holds one command a line (`#` starts a comment) and the program leaves at its en
 - `key space|left|right|up|down` and `mouse <x> <y> down|up`: a key press or a mouse button given to the time
   bar through DearImGui's own event queue, no key or mouse of the desktop read;
 - `camera free <x> <y> <z> <yaw> <pitch>` (the map's space, degrees), `camera recorder`, `markers on|off`,
-  `props on|off`;
+  `bodies on|off`, `props on|off`, `only <agent>` (no other agent is drawn; 0 for all again);
 - `hide <file id>`, `hidemod <modulus> <remainder>`, `keeponly <file id>`: file ids taken out of the index before
   a load, which to the loader is an archive without them;
 - `shot <png>` (the scene's own render target, before the time bar is drawn), `places <txt>` (each marker's
   place and where it lands in the picture), `heights <txt>` (each recorded height with the ground's under it),
-  `cost` (the time the state and the markers take a frame).
+  `standing <txt>` (each body standing: its place, its stored box after its matrix, and how many pixels of the
+  picking target inside its box's projection are its own), `rows <txt>` (each NPC row of the recording with what
+  the loader made of its body files), `cost` (the time the state, the markers and the bodies take a frame),
+  `memory` (the process's).
 
 ## Building with Visual Studio 2022
 
@@ -92,6 +107,8 @@ time. After that:
 - `Chapters()`: each map's file id, its row, the times it spans, when its load ended;
 - `At(time)`: the state at that time: the chapter, each agent present (what it is, its place, height, facing,
   clip and phase, health, energy, cast, effects), the props' and gadgets' states, the recorder's camera;
+- `NpcUses(chapter)`: each NPC row the chapter holds, with the most agents that hold it at one time (what a
+  viewer loads with the chapter, and how many of each);
 - `Events(from, to)`: the moments that leave no state (notices, effects played, numbers, projectiles).
 
 `At` is a function of the file and the time and of nothing else: no cursor, nothing applied by a query, the same
@@ -117,5 +134,6 @@ and exits with 1 on any mismatch.
 The self-test writes a recording with the reader's own writer and checks every track against values worked out by
 hand, forward and backward. On a recording it prints the reader's totals by entry kind (the same lines as
 GWToolbox++'s `replay_check --sizes`), finds each sampled entry again in the tracks at its own time, compares the
-state with GWToolbox++'s world model at sampled times, asks the same times shuffled and backward for byte-identical
-answers, and times a backward sweep at 60 states a second.
+state with GWToolbox++'s world model at sampled times, counts the agents holding each NPC row whenever that number
+can grow, asks the same times shuffled and backward for byte-identical answers, and times a backward sweep at 60
+states a second.

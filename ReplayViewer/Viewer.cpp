@@ -138,6 +138,7 @@ namespace {
     std::map<uint32_t, Body> bodies;
     std::optional<size_t> bodies_chapter;
     std::vector<Standing> standing;
+    uint32_t only_agent = 0;
     DATManager* archive = nullptr;
     MapRenderer* renderer = nullptr;
     DX::DeviceResources* device = nullptr;
@@ -397,6 +398,9 @@ namespace {
             else if (verb == "bodies") {
                 in >> word;
                 show_bodies = word == "on";
+            }
+            else if (verb == "only") {
+                in >> only_agent;
             }
             else if (verb == "props") {
                 in >> word;
@@ -747,7 +751,7 @@ void ReplayViewer::Update(const double wall_seconds, DATManager* dat_manager, Fi
     }
     placed.clear();
     for (const auto& agent : state.agents) {
-        if (agent.drawn && !*agent.drawn) {
+        if ((agent.drawn && !*agent.drawn) || (only_agent && agent.identity->agent != only_agent)) {
             continue;
         }
         if (placed.size() == markers.size()) {
@@ -764,7 +768,8 @@ void ReplayViewer::Update(const double wall_seconds, DATManager* dat_manager, Fi
                 const auto loaded = bodies.find(file);
                 return loaded != bodies.end() && !loaded->second.meshes.empty();
             })) {
-            // The row's adjustment holds the model's scale in percent in its top byte. Stopgaps: the model's origin stands at the agent's place, and its local +z is turned onto the facing as the map turns a prop.
+            // The row's adjustment holds the model's scale in percent in its top byte; its colour bytes and the row's texture file are not applied yet.
+            // Stopgaps: the model's origin stands at the agent's place, its local +z is turned onto the facing as the map turns a prop, and each file of a composite is drawn so.
             const auto scale = static_cast<float>(agent.npc->scale >> 24) / 100.f;
             for (const auto file : files) {
                 auto& loaded = bodies[file];
@@ -897,7 +902,10 @@ void ReplayViewer::AfterScene()
             for (size_t s = 0; s < standing.size(); s++) {
                 const auto& stands = standing[s];
                 const auto& box = looks[static_cast<size_t>(ReplayTracks::AgentKind::Npc)].size;
+                const auto& least = stands.body->least;
+                const auto& most = stands.body->most;
                 auto left = FLT_MAX, top = FLT_MAX, right = -FLT_MAX, bottom = -FLT_MAX, nearest = FLT_MAX;
+                auto body_left = FLT_MAX, body_top = FLT_MAX, body_right = -FLT_MAX, body_bottom = -FLT_MAX, body_nearest = FLT_MAX;
                 for (auto corner = 0; corner < 8; corner++) {
                     const auto clip = XMVector3Transform(XMVectorSet(corner & 1 ? box.x / 2.f : -box.x / 2.f, corner & 2 ? box.y : 0.f, corner & 4 ? box.z / 2.f : -box.z / 2.f, 0.f), XMLoadFloat4x4(&stands.stood) * view_projection);
                     const auto depth = XMVectorGetW(clip);
@@ -906,6 +914,15 @@ void ReplayViewer::AfterScene()
                     right = std::max(right, (XMVectorGetX(clip) / depth + 1.f) / 2.f * width);
                     top = std::min(top, (1.f - XMVectorGetY(clip) / depth) / 2.f * height);
                     bottom = std::max(bottom, (1.f - XMVectorGetY(clip) / depth) / 2.f * height);
+                    const auto body_clip = XMVector3Transform(
+                        XMVectorSet(corner & 1 ? most.x : least.x, corner & 2 ? most.y : least.y, corner & 4 ? most.z : least.z, 0.f), XMMatrixScaling(stands.scale, stands.scale, stands.scale) * XMLoadFloat4x4(&stands.stood) * view_projection
+                    );
+                    const auto body_depth = XMVectorGetW(body_clip);
+                    body_nearest = std::min(body_nearest, body_depth);
+                    body_left = std::min(body_left, (XMVectorGetX(body_clip) / body_depth + 1.f) / 2.f * width);
+                    body_right = std::max(body_right, (XMVectorGetX(body_clip) / body_depth + 1.f) / 2.f * width);
+                    body_top = std::min(body_top, (1.f - XMVectorGetY(body_clip) / body_depth) / 2.f * height);
+                    body_bottom = std::max(body_bottom, (1.f - XMVectorGetY(body_clip) / body_depth) / 2.f * height);
                 }
                 size_t own = 0, of_bodies = 0, of_props = 0, of_terrain = 0, of_rest = 0, in_box = 0;
                 if (nearest > 0.f && right >= 0.f && left < width && bottom >= 0.f && top < height) {
@@ -929,9 +946,9 @@ void ReplayViewer::AfterScene()
                     ground_between = XMVectorGetY(point) < GroundAt(renderer->GetTerrain(), XMVectorGetX(point), XMVectorGetZ(point));
                 }
                 out << std::format(
-                    "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n", stands.agent->identity->agent, stands.agent->npc->npc, stands.file, stands.agent->x, stands.agent->y, stands.ground, stands.agent->z.has_value(),
-                    stands.agent->rotation ? std::format("{}", *stands.agent->rotation) : "none", stands.scale, stands.ground + stands.scale * stands.body->least.y, stands.ground + stands.scale * stands.body->most.y, nearest, left, top, right, bottom,
-                    in_box, own, of_bodies, of_props, of_terrain, of_rest, anywhere[s], ground_between
+                    "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n", stands.agent->identity->agent, stands.agent->npc->npc, stands.file, stands.agent->x, stands.agent->y, stands.ground,
+                    stands.agent->z.has_value(), stands.agent->rotation ? std::format("{}", *stands.agent->rotation) : "none", stands.scale, stands.ground + stands.scale * stands.body->least.y, stands.ground + stands.scale * stands.body->most.y, nearest,
+                    left, top, right, bottom, in_box, own, of_bodies, of_props, of_terrain, of_rest, anywhere[s], ground_between, body_nearest, body_left, body_top, body_right, body_bottom
                 );
             }
         }
